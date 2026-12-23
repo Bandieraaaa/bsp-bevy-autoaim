@@ -144,7 +144,11 @@ class TruthMeta:
         self.target_color = int(data.get("target_color", 1))
         self.target_number = int(data.get("target_number", 2))
         self.strike_half_width_m = float(data.get("strike_half_width_m", 0.0675))
-        self.strike_half_height_m = float(data.get("strike_half_height_m", 0.028))
+        self.strike_half_height_m = float(data.get("strike_half_height_m", 0.0625))
+        self.core_half_width_m = float(data.get("core_half_width_m", 0.0675))
+        self.core_half_height_m = float(data.get("core_half_height_m", 0.028))
+        self.min_impact_normal_speed_mps = float(data.get("min_impact_normal_speed_mps", 12.0))
+        self.min_detection_interval_s = float(data.get("min_detection_interval_s", 0.050))
         self.plates_local = [
             (
                 p["name"],

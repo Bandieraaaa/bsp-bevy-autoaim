@@ -1,6 +1,6 @@
 """3D RK4 quadratic-drag ballistic integrator and moving-armor hit judge in W_aim.
 
-Constants match bevy_robomaster_simulator config.toml (Gravity = 9.81, Cd = 0.46 -> k/m ~= 0.02).
+Constants match bevy_robomaster_simulator config.toml (Gravity = 9.81, Cd = 0.4714, d = 16.8 mm, m = 3.2 g -> k/m = 0.0200).
 """
 import math
 
@@ -130,6 +130,9 @@ def judge_shot(trace, meta, fire_time_us, bullet_speed, drag_k=DRAG_K, dt=DEFAUL
     """Simulate one projectile from muzzle pose at fire_time_us against moving armor plates."""
     half_w = meta.strike_half_width_m
     half_h = meta.strike_half_height_m
+    core_hw = meta.core_half_width_m
+    core_hh = meta.core_half_height_m
+    min_vn = meta.min_impact_normal_speed_mps
     launch = trace.at(fire_time_us)
     dir_w = barrel_direction_world(launch)
     p0 = launch.cam_pos
@@ -152,7 +155,7 @@ def judge_shot(trace, meta, fire_time_us, bullet_speed, drag_k=DRAG_K, dt=DEFAUL
         vel = state[3:]
         plates = armor_plates_world(sample, meta)
 
-        best_hit = None
+        best_contact = None
         for plate in plates:
             p_vel = _plate_vel_world(sample, plate)
             v_rel = v_sub(vel, p_vel)
@@ -164,15 +167,24 @@ def judge_shot(trace, meta, fire_time_us, bullet_speed, drag_k=DRAG_K, dt=DEFAUL
                 hit_t_s = max(0.0, t_s - dt + frac * dt)
                 hit_us = fire_time_us + int(round(hit_t_s * 1e6))
                 hit_pos = tuple(prev_state[i] + frac * (pos[i] - prev_state[i]) for i in range(3))
+                hit_vel = tuple(prev_state[3 + i] + frac * (vel[i] - prev_state[3 + i]) for i in range(3))
                 hit_sample = trace.at(hit_us)
                 hit_plate = next(p for p in armor_plates_world(hit_sample, meta) if p["name"] == plate["name"])
                 rel = v_sub(hit_pos, hit_plate["center"])
                 u = v_dot(rel, hit_plate["u_axis"])
                 v = v_dot(rel, hit_plate["v_axis"])
                 if abs(u) <= half_w and abs(v) <= half_h:
-                    if best_hit is None or hit_t_s < best_hit["tof_s"]:
-                        best_hit = {
-                            "hit": True,
+                    if best_contact is None or hit_t_s < best_contact["tof_s"]:
+                        hit_plate_vel = _plate_vel_world(hit_sample, hit_plate)
+                        v_n = -v_dot(v_sub(hit_vel, hit_plate_vel), hit_plate["normal"])
+                        vn_ok = v_n > min_vn
+                        best_contact = {
+                            "hit": vn_ok,
+                            "core_hit": vn_ok and abs(u) <= core_hw and abs(v) <= core_hh,
+                            "reject_reason": None if vn_ok else "low_vn",
+                            "impact_normal_speed_mps": v_n,
+                            "panel_x_m": u + half_w,
+                            "panel_y_m": v + half_h,
                             "truncated": False,
                             "plate": plate["name"],
                             "tof_s": hit_t_s,
@@ -186,9 +198,9 @@ def judge_shot(trace, meta, fire_time_us, bullet_speed, drag_k=DRAG_K, dt=DEFAUL
                         }
             prev_signed[plate["name"]] = signed
 
-        if best_hit is not None:
-            _attach_launch_error(best_hit, launch, dir_w, bullet_speed, drag_k)
-            return best_hit
+        if best_contact is not None:
+            _attach_launch_error(best_contact, launch, dir_w, bullet_speed, drag_k)
+            return best_contact
 
         miss = _facing_plate_miss(pos, vel, sample, meta, launch.cam_pos)
         if miss is not None and (closest_miss is None or abs(miss["d_n"]) < abs(closest_miss["d_n"])):
@@ -218,6 +230,11 @@ def judge_shot(trace, meta, fire_time_us, bullet_speed, drag_k=DRAG_K, dt=DEFAUL
 
     result = {
         "hit": False,
+        "core_hit": False,
+        "reject_reason": "miss",
+        "impact_normal_speed_mps": None,
+        "panel_x_m": None,
+        "panel_y_m": None,
         "truncated": truncated,
         "plate": closest_miss["plate"],
         "tof_s": closest_miss.get("tof_s", t_s),

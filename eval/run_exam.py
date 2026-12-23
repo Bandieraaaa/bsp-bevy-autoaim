@@ -327,16 +327,19 @@ def main():
     lines = [
         "# Bevy Exam Evaluation Summary",
         "",
-        "| Scenario | Sim(s) | Hits/Shots | BevyPhys | HitRate | CS | Recall | Prec | NumAcc | CornerRMSE(px) | Cont | 0ms(m) | 200ms(m) | E2E p95(ms) | AntiCheat | Safe |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: |",
+        "| Scenario | Sim(s) | Hits/Shots | CoreHits | BevyPhys | HitRate | CS | Sigma(cm) | Recall | Prec | NumAcc | CornerRMSE(px) | Cont | 0ms(m) | 200ms(m) | E2E p95(ms) | AntiCheat | Safe |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: |",
     ]
     for r in reports:
         l0, l1, l2, l4 = r["L0"], r["L1"], r["L2"], r["L4"]
         bp = r.get("bevy_physics", {})
         bp_str = f"{bp.get('accurate_hits', '-')}/{bp.get('launches', '-')}" if bp else "-"
+        sigma_val = l0.get("spread_sigma_cm")
+        sigma_str = f"{sigma_val:.2f}" if sigma_val is not None else "-"
         lines.append(
-            f"| {r['scenario_id']} | {r['sim_duration_s']:.2f} | {l0['hits']}/{l0['shots']} | {bp_str} | "
-            f"{l0['hit_rate']*100:.1f}% | {l0['combat_score']:.2f} | {l1['recall']*100:.1f}% | "
+            f"| {r['scenario_id']} | {r['sim_duration_s']:.2f} | {l0['hits']}/{l0['shots']} | "
+            f"{l0.get('core_hits', '-')}/{l0['shots']} | {bp_str} | "
+            f"{l0['hit_rate']*100:.1f}% | {l0['combat_score']:.2f} | {sigma_str} | {l1['recall']*100:.1f}% | "
             f"{l1['precision']*100:.1f}% | {l1['number_accuracy']*100:.1f}% | "
             f"{(l1['corner_rmse_px'] or 0):.2f} | {l2['track_continuity']*100:.1f}% | "
             f"{(l2['horizons']['0ms']['rmse_m'] or 0):.3f} | {(l2['horizons']['200ms']['rmse_m'] or 0):.3f} | "

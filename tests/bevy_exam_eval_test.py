@@ -22,11 +22,12 @@ from geometry import (  # noqa: E402
     rot_z,
     yaw_pitch_from_dir_aim,
 )
-from score_run import score_l0_l3, score_l1, score_l2, score_l4  # noqa: E402
+from score_run import compute_rm2027_spread_sigma_m, score_l0_l3, score_l1, score_l2, score_l4  # noqa: E402
 
 
 def make_meta():
-    hw, hh = 0.0675, 0.028
+    hw, hh = 0.0675, 0.0625
+    core_hw, core_hh = 0.0675, 0.028
     tilt = math.radians(-15.0)
     r_tilt = rot_x(tilt)
 
@@ -80,6 +81,10 @@ def make_meta():
             "target_number": 2,
             "strike_half_width_m": hw,
             "strike_half_height_m": hh,
+            "core_half_width_m": core_hw,
+            "core_half_height_m": core_hh,
+            "min_impact_normal_speed_mps": 12.0,
+            "min_detection_interval_s": 0.050,
             "plates_local": plates,
         }
     )
@@ -121,7 +126,7 @@ class BevyExamEvalTest(unittest.TestCase):
         meta = make_meta()
         cam_pos = (0.0, 0.0, 0.5)
         veh_pos = (0.0, 3.5, 0.5)
-        ideal_elev, _ = solve_ideal_elevation(23.0, 3.5 - 0.21, 0.0, drag_k=DRAG_K)
+        ideal_elev, ideal_tof = solve_ideal_elevation(22.0, 3.5 - 0.21, 0.0, drag_k=DRAG_K)
         cam_rot = rot_x(ideal_elev)
         id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         trace_static = TruthTrace(
@@ -130,8 +135,9 @@ class BevyExamEvalTest(unittest.TestCase):
                 TruthSample(1_000_000, cam_pos, cam_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
             ]
         )
-        res = judge_shot(trace_static, meta, 0, 23.0, drag_k=DRAG_K)
+        res = judge_shot(trace_static, meta, 0, 22.0, drag_k=DRAG_K)
         self.assertTrue(res["hit"])
+        self.assertTrue(res["core_hit"])
         self.assertEqual(res["plate"], "front")
         self.assertLess(abs(res["muzzle_yaw_err_deg"]), 0.05)
         self.assertLess(abs(res["muzzle_pitch_err_deg"]), 0.1)
@@ -141,10 +147,10 @@ class BevyExamEvalTest(unittest.TestCase):
             samples = []
             for i in range(0, 1001, 5):
                 t = i * 1e-3
-                yaw_spin = omega * (t - 0.145)
+                yaw_spin = omega * (t - ideal_tof)
                 samples.append(TruthSample(i * 1000, cam_pos, cam_rot, veh_pos, rot_z(yaw_spin), (0.0, 0.0, 0.0), omega))
             trace_spin = TruthTrace(samples)
-            res_s = judge_shot(trace_spin, meta, 0, 23.0, drag_k=DRAG_K)
+            res_s = judge_shot(trace_spin, meta, 0, 22.0, drag_k=DRAG_K)
             self.assertTrue(res_s["hit"], f"expected hit for omega={omega}, got {res_s}")
 
     def test_scorers_l0_l4(self):
@@ -152,7 +158,7 @@ class BevyExamEvalTest(unittest.TestCase):
         cam_pos = (0.0, 0.0, 0.5)
         veh_pos = (0.0, 3.0, 0.5)
         id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
-        ideal_elev, _ = solve_ideal_elevation(23.0, 3.0 - 0.21, 0.0, drag_k=DRAG_K)
+        ideal_elev, _ = solve_ideal_elevation(22.0, 3.0 - 0.21, 0.0, drag_k=DRAG_K)
         sample = TruthSample(0, cam_pos, rot_x(ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0)
         trace = TruthTrace([sample, TruthSample(1_000_000, cam_pos, rot_x(ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0)])
 
@@ -177,13 +183,106 @@ class BevyExamEvalTest(unittest.TestCase):
         self.assertAlmostEqual(l2["track_continuity"], 1.0)
         self.assertLess(l2["horizons"]["0ms"]["rmse_m"], 1e-4)
 
-        l0, l3, _ = score_l0_l3(trace, meta, [{"id": 1, "fire_us": 0, "v": 23.0}], 1.0)
+        l0, l3, _ = score_l0_l3(trace, meta, [{"id": 1, "fire_us": 0, "v": 22.0}], 1.0)
         self.assertEqual(l0["hits"], 1)
+        self.assertEqual(l0["core_hits"], 1)
         self.assertEqual(l0["shots"], 1)
         self.assertLess(abs(l3["muzzle_pitch_err_mean_deg"]), 0.1)
 
         l4 = score_l4({"d": [{"lat_us": 5000}], "k": [{"lat_us": 6000}], "cmd": [{"lat_us": 7000, "finite": True}]}, {"nonfinite_cmds": 0, "errors": 0})
         self.assertTrue(l4["safety_pass"])
+
+    def test_rm2027_panel_vs_core_and_panel_coords(self):
+        meta = make_meta()
+        cam_pos = (0.0, 0.0, 0.5)
+        veh_pos = (0.0, 3.0, 0.5)
+        id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        horiz = 3.0 - 0.21
+        # Target v = +0.045 m on 15-deg tilted plate -> dz = 0.045 * cos(15), dy = 0.045 * sin(15).
+        target_z = 0.045 * math.cos(math.radians(15.0))
+        target_y = horiz + 0.045 * math.sin(math.radians(15.0))
+        ideal_elev, _ = solve_ideal_elevation(22.0, target_y, target_z, drag_k=DRAG_K)
+        cam_rot = rot_x(ideal_elev)
+        trace = TruthTrace(
+            [
+                TruthSample(0, cam_pos, cam_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(1_000_000, cam_pos, cam_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+            ]
+        )
+        res = judge_shot(trace, meta, 0, 22.0, drag_k=DRAG_K)
+        self.assertTrue(res["hit"])
+        self.assertFalse(res["core_hit"])
+        self.assertAlmostEqual(res["panel_x_m"], 0.0675, delta=0.005)
+        self.assertAlmostEqual(res["panel_y_m"], 0.0625 + 0.045, delta=0.005)
+
+    def test_rm2027_low_normal_velocity_rejected(self):
+        meta = make_meta()
+        cam_pos = (0.0, 0.0, 0.5)
+        veh_pos = (0.0, 3.0, 0.5)
+        id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        # 1) Slow head-on shot (10 m/s < 12 m/s)
+        elev_slow, _ = solve_ideal_elevation(10.0, 3.0 - 0.21, 0.0, drag_k=DRAG_K)
+        trace_slow = TruthTrace(
+            [
+                TruthSample(0, cam_pos, rot_x(elev_slow), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(1_000_000, cam_pos, rot_x(elev_slow), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+            ]
+        )
+        res_slow = judge_shot(trace_slow, meta, 0, 10.0, drag_k=DRAG_K)
+        self.assertFalse(res_slow["hit"])
+        self.assertEqual(res_slow["reject_reason"], "low_vn")
+        self.assertLessEqual(res_slow["impact_normal_speed_mps"], 12.0)
+
+        # 2) Fast 22 m/s shot striking a front plate yawed 65 deg (v_n < 12 m/s)
+        yaw_rot = rot_z(math.radians(65.0))
+        front_c = (0.21 * math.sin(math.radians(65.0)), -0.21 * math.cos(math.radians(65.0)), 0.0)
+        tgt_pos = (veh_pos[0] + front_c[0], veh_pos[1] + front_c[1], veh_pos[2])
+        horiz = math.hypot(tgt_pos[0], tgt_pos[1])
+        elev_ob, _ = solve_ideal_elevation(22.0, horiz, 0.0, drag_k=DRAG_K)
+        aim_yaw = math.atan2(-tgt_pos[0], tgt_pos[1])
+        cam_rot_ob = m_mul(rot_z(aim_yaw), rot_x(elev_ob))
+        trace_ob = TruthTrace(
+            [
+                TruthSample(0, cam_pos, cam_rot_ob, veh_pos, yaw_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(1_000_000, cam_pos, cam_rot_ob, veh_pos, yaw_rot, (0.0, 0.0, 0.0), 0.0),
+            ]
+        )
+        res_ob = judge_shot(trace_ob, meta, 0, 22.0, drag_k=DRAG_K)
+        self.assertFalse(res_ob["hit"])
+        self.assertEqual(res_ob["reject_reason"], "low_vn")
+        self.assertLessEqual(res_ob["impact_normal_speed_mps"], 12.0)
+
+        l0, _, _ = score_l0_l3(trace_slow, meta, [{"id": 1, "fire_us": 0, "v": 10.0}], 1.0)
+        self.assertEqual(l0["hits"], 0)
+        self.assertEqual(l0["low_vn_rejected"], 1)
+
+    def test_rm2027_cooldown_and_spread_sigma(self):
+        meta = make_meta()
+        cam_pos = (0.0, 0.0, 0.5)
+        veh_pos = (0.0, 3.0, 0.5)
+        id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        ideal_elev, _ = solve_ideal_elevation(22.0, 3.0 - 0.21, 0.0, drag_k=DRAG_K)
+        trace = TruthTrace(
+            [
+                TruthSample(0, cam_pos, rot_x(ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(1_000_000, cam_pos, rot_x(ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+            ]
+        )
+        shots = [
+            {"id": 1, "fire_us": 0, "v": 22.0},
+            {"id": 2, "fire_us": 30_000, "v": 22.0},
+            {"id": 3, "fire_us": 90_000, "v": 22.0},
+        ]
+        l0, _, _ = score_l0_l3(trace, meta, shots, 1.0)
+        self.assertEqual(l0["shots"], 3)
+        self.assertEqual(l0["hits"], 2)
+        self.assertEqual(l0["cooldown_rejected"], 1)
+
+        # Analytical RM 2027 Section 5.2 spread sigma:
+        # pts -> median_x = 0.06, median_y = 0.06; distances = [0.00, 0.03, 0.05] -> median = 0.03.
+        pts = [(0.06, 0.06), (0.09, 0.06), (0.06, 0.01)]
+        self.assertAlmostEqual(compute_rm2027_spread_sigma_m(pts), 0.03, places=9)
+        self.assertIsNone(compute_rm2027_spread_sigma_m([]))
 
 
 if __name__ == "__main__":

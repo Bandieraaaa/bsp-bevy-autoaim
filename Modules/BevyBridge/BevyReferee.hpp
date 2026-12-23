@@ -73,7 +73,7 @@ class BevyReferee
  public:
   struct Param
   {
-    float bullet_speed = 23.0f;
+    float bullet_speed = 22.0f;
     float shooter_heat_limit = 240.0f;
     float shooter_cooling_value = 40.0f;
     uint8_t robot_id = 7;
@@ -85,7 +85,7 @@ class BevyReferee
   };
 
   explicit BevyReferee(const Param& param = {
-                           .bullet_speed = 23.0f,
+                           .bullet_speed = 22.0f,
                            .shooter_heat_limit = 240.0f,
                            .shooter_cooling_value = 40.0f,
                            .robot_id = 7,

@@ -50,7 +50,7 @@ class BevyGimbal
  public:
   struct Param
   {
-    float bullet_speed = 23.0f;
+    float bullet_speed = 22.0f;
     float single_shot_heat = 10.0f;
     float shooter_heat_limit = 240.0f;
     float shooter_cooling_value = 40.0f;
@@ -61,7 +61,7 @@ class BevyGimbal
 
   BevyGimbal(std::shared_ptr<TalosIpc::TalosShmClient> shm,
              const Param& param = {
-                 .bullet_speed = 23.0f,
+                 .bullet_speed = 22.0f,
                  .single_shot_heat = 10.0f,
                  .shooter_heat_limit = 240.0f,
                  .shooter_cooling_value = 40.0f,

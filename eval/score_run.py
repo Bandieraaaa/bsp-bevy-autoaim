@@ -68,15 +68,21 @@ def load_events(path):
     return grouped
 
 
+def compute_rm2027_spread_sigma_m(panel_xy_pts):
+    """RM 2027 Rule Manual Section 5.2 spread radius sigma (m).
+
+    Median Euclidean distance of hit coordinates (x, y) from (median(x), median(y)).
+    """
+    if not panel_xy_pts:
+        return None
+    mx = percentile([p[0] for p in panel_xy_pts], 0.5)
+    my = percentile([p[1] for p in panel_xy_pts], 0.5)
+    return percentile([math.hypot(x - mx, y - my) for x, y in panel_xy_pts], 0.5)
+
+
 def score_l0_l3(trace, meta, shots, duration_s, drag_k=DRAG_K):
     shot_results = []
-    hits = 0
     truncated_shots = 0
-    ttfh_s = None
-    first_us = trace.min_us
-    yaw_errs, pitch_errs = [], []
-    miss_dists_cm, miss_lat_cm, miss_vert_cm = [], [], []
-    hit_dists_cm = []
 
     for s in shots:
         fire_us = int(s["fire_us"])
@@ -90,12 +96,44 @@ def score_l0_l3(trace, meta, shots, duration_s, drag_k=DRAG_K):
         res["shot_id"] = s["id"]
         res["fire_us"] = fire_us
         shot_results.append(res)
+
+    min_interval_us = int(round(meta.min_detection_interval_s * 1e6))
+    plate_last_hit_us = {}
+    hits = 0
+    core_hits = 0
+    low_vn_rejected = 0
+    cooldown_rejected = 0
+    ttfh_s = None
+    first_us = trace.min_us
+    yaw_errs, pitch_errs = [], []
+    miss_dists_cm, miss_lat_cm, miss_vert_cm = [], [], []
+    hit_dists_cm = []
+    hit_panel_xy = []
+
+    for res in sorted(shot_results, key=lambda r: (r["impact_us"], r["shot_id"])):
         if res["hit"]:
-            hits += 1
-            hit_dists_cm.append(res["miss_dist_m"] * 100.0)
-            if ttfh_s is None:
-                ttfh_s = (res["impact_us"] - first_us) * 1e-6
+            last_us = plate_last_hit_us.get(res["plate"])
+            if last_us is not None and (res["impact_us"] - last_us) < min_interval_us - 1:
+                res["hit"] = False
+                res["core_hit"] = False
+                res["reject_reason"] = "cooldown"
+                cooldown_rejected += 1
+                miss_dists_cm.append(res["miss_dist_m"] * 100.0)
+                miss_lat_cm.append(res["miss_lat_m"] * 100.0)
+                miss_vert_cm.append(res["miss_vert_m"] * 100.0)
+            else:
+                plate_last_hit_us[res["plate"]] = res["impact_us"]
+                hits += 1
+                if res.get("core_hit"):
+                    core_hits += 1
+                if res.get("panel_x_m") is not None and res.get("panel_y_m") is not None:
+                    hit_panel_xy.append((res["panel_x_m"], res["panel_y_m"]))
+                hit_dists_cm.append(res["miss_dist_m"] * 100.0)
+                if ttfh_s is None:
+                    ttfh_s = (res["impact_us"] - first_us) * 1e-6
         else:
+            if res.get("reject_reason") == "low_vn":
+                low_vn_rejected += 1
             miss_dists_cm.append(res["miss_dist_m"] * 100.0)
             miss_lat_cm.append(res["miss_lat_m"] * 100.0)
             miss_vert_cm.append(res["miss_vert_m"] * 100.0)
@@ -106,17 +144,32 @@ def score_l0_l3(trace, meta, shots, duration_s, drag_k=DRAG_K):
 
     n_shots = len(shot_results)
     hit_rate = (hits / n_shots) if n_shots > 0 else 0.0
+    core_hit_rate = (core_hits / n_shots) if n_shots > 0 else 0.0
     hits_per_sec = hits / max(1e-6, duration_s)
     combat_score = hits * math.sqrt(hit_rate)
+    sigma_m = compute_rm2027_spread_sigma_m(hit_panel_xy)
     l0 = {
         "shots": n_shots,
         "hits": hits,
+        "core_hits": core_hits,
         "shots_truncated_in_flight": truncated_shots,
+        "low_vn_rejected": low_vn_rejected,
+        "cooldown_rejected": cooldown_rejected,
         "hit_rate": hit_rate,
+        "core_hit_rate": core_hit_rate,
         "hits_per_sec": hits_per_sec,
         "ttfh_s": ttfh_s,
         "combat_score": combat_score,
         "hit_center_dist_p50_cm": percentile(hit_dists_cm, 0.5),
+        "spread_sigma_cm": (sigma_m * 100.0) if sigma_m is not None else None,
+        "strike_panel_mm": [
+            round(meta.strike_half_width_m * 2000.0, 1),
+            round(meta.strike_half_height_m * 2000.0, 1),
+        ],
+        "core_panel_mm": [
+            round(meta.core_half_width_m * 2000.0, 1),
+            round(meta.core_half_height_m * 2000.0, 1),
+        ],
     }
     all_dists_cm = hit_dists_cm + miss_dists_cm
     l3 = {
@@ -328,9 +381,16 @@ def main():
     if "bevy_physics" in report:
         bp = report["bevy_physics"]
         bevy_str = f" bevy={bp.get('accurate_hits', 0)}/{bp.get('launches', 0)}"
+        b_lv = bp.get("low_vn_rejected", 0)
+        b_cd = bp.get("cooldown_rejected", 0)
+        if b_lv or b_cd:
+            bevy_str += f"(lv={b_lv},cd={b_cd})"
+    sigma_str = f"{l0['spread_sigma_cm']:.2f}cm" if l0["spread_sigma_cm"] is not None else "n/a"
     print(
         f"[score] {report['scenario_id']} dur={duration_s:.2f}s "
-        f"L0: hits={l0['hits']}/{l0['shots']} ({l0['hit_rate']*100:.1f}%) cs={l0['combat_score']:.2f}{bevy_str} | "
+        f"L0: hits={l0['hits']}/{l0['shots']} ({l0['hit_rate']*100:.1f}%) "
+        f"core={l0['core_hits']}/{l0['shots']} sigma={sigma_str} "
+        f"cs={l0['combat_score']:.2f}{bevy_str} | "
         f"L1: rec={l1['recall']*100:.1f}% prec={l1['precision']*100:.1f}% "
         f"num={l1['number_accuracy']*100:.1f}% rmse={l1['corner_rmse_px'] or -1:.2f}px | "
         f"L2: cont={l2['track_continuity']*100:.1f}% "

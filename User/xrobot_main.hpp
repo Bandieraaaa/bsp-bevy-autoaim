@@ -31,7 +31,7 @@ inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
 [[noreturn]] static inline void XRobotMain()
 {
   static const BevyReferee::Param xr_referee_param = {
-      .bullet_speed = 23.0f,
+      .bullet_speed = 22.0f,
       .shooter_heat_limit = 240.0f,
       .shooter_cooling_value = 40.0f,
       .robot_id = 7,
@@ -89,7 +89,7 @@ inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
       .off_hold_s = 0.2,
       .off_dead_s = 1.0,
       .latency_s = 0.07,
-      .bullet_speed = 23.0,
+      .bullet_speed = 22.0,
       .select =
           {
               .observed_count_weight = 1.6,
@@ -139,7 +139,7 @@ inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
       .pitch_offset = 0.0,
       .yaw_rate_threshold = 2.0,
       .yaw_rate_hysteresis = 0.3,
-      .default_bullet_speed = 23.0,
+      .default_bullet_speed = 22.0,
       .min_valid_bullet_speed = 14.0,
       .referee_bullet_speed = true,
       .bullet_speed_window = 9,
@@ -209,7 +209,7 @@ inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
   static VisionPreview preview(xr_preview_settings);
 
   static const BevyGimbal::Param xr_gimbal_param = {
-      .bullet_speed = 23.0f,
+      .bullet_speed = 22.0f,
       .single_shot_heat = 10.0f,
       .shooter_heat_limit = 240.0f,
       .shooter_cooling_value = 40.0f,
