@@ -1,0 +1,21 @@
+{
+  "id": "s1_hidden",
+  "mode": "s1_static_linear",
+  "split": "hidden",
+  "duration_s": 20.0,
+  "base_distance_m": 3.0,
+  "origin_offset_xyz": [-0.25, 1.2, 0.0],
+  "phase_offset_s": 1.1,
+  "initial_spin_rad": 0.0,
+  "spin_dir": 1.0,
+  "x_scale": 1.0,
+  "y_scale": 1.0,
+  "x_limit_m": 0.70,
+  "y_limit_m": 0.50,
+  "static_duration_s": 4.0,
+  "ramp_duration_s": 1.0,
+  "s1_x_amp_m": 0.60,
+  "s1_x_period_s": 3.0,
+  "s1_y_amp_m": 0.30,
+  "s1_y_period_s": 5.0
+}
