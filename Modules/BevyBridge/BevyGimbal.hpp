@@ -284,7 +284,8 @@ class BevyGimbal
     s.min_fire_interval_s = static_cast<float>(min_fire_interval_us_) * 1e-6f;
     s.current_fire_frequency_hz = current_fire_frequency_hz_;
     s.launcher_enabled = 1U;
-    s.can_fire = CanAcceptFireLocked(now_us, tmp) ? 1U : 0U;
+    s.can_fire = authoritative_launcher_ ? (can_fire_auth_ ? 1U : 0U)
+                                         : (CanAcceptFireLocked(now_us, tmp) ? 1U : 0U);
     s.pending_fire = pending_fire_ ? 1U : 0U;
     s.last_reject_reason = static_cast<uint8_t>(last_reject_reason_);
     return s;
@@ -309,24 +310,35 @@ class BevyGimbal
       cmd.yaw_vel_radps = 0.0f;
       cmd.pitch_vel_radps = 0.0f;
       in_flight_fire_ = false;
+      fire_intent_ = false;
+      latched_fire_ = false;
       shm_->PublishGimbalCmd(cmd);
       return;
     }
 
-    if (in_flight_fire_ && shm_->IsGimbalCmdConsumed())
+    uint8_t fire_advice = 0U;
+    if (authoritative_launcher_)
     {
-      in_flight_fire_ = false;
+      fire_advice = (fire_intent_ || latched_fire_) ? 1U : 0U;
     }
-    if (!in_flight_fire_ && pending_fire_pulses_ > 0U)
+    else
     {
-      --pending_fire_pulses_;
-      in_flight_fire_ = true;
+      if (in_flight_fire_ && shm_->IsGimbalCmdConsumed())
+      {
+        in_flight_fire_ = false;
+      }
+      if (!in_flight_fire_ && pending_fire_pulses_ > 0U)
+      {
+        --pending_fire_pulses_;
+        in_flight_fire_ = true;
+      }
+      fire_advice = in_flight_fire_ ? 1U : 0U;
     }
 
     cmd.yaw_deg = last_yaw_deg_;
     cmd.pitch_deg = last_pitch_deg_;
     cmd.distance_m = 3.0f;
-    cmd.fire_advice = in_flight_fire_ ? 1U : 0U;
+    cmd.fire_advice = fire_advice;
     cmd.yaw_vel_radps = last_yaw_vel_radps_;
     cmd.pitch_vel_radps = last_pitch_vel_radps_;
     shm_->PublishGimbalCmd(cmd);
@@ -407,10 +419,6 @@ class BevyGimbal
   void HandleFireRequest(bool request)
   {
     const uint64_t now_us = NowUs();
-    if (now_us == 0)
-    {
-      return;
-    }
     bool emit_shot = false;
     bool emit_state = false;
     BevyRefereeTypes::BevyLauncherShotEvent shot_ev{};
@@ -418,6 +426,21 @@ class BevyGimbal
 
     {
       std::lock_guard<std::mutex> lock(mutex_);
+      if (authoritative_launcher_)
+      {
+        fire_intent_ = request;
+        if (request)
+        {
+          latched_fire_ = true;
+          last_request_us_ = now_us;
+        }
+        PublishGimbalCmdLocked();
+        return;
+      }
+      if (now_us == 0)
+      {
+        return;
+      }
       CoolHeatLocked(now_us);
       emit_shot = PromoteDueShotLocked(now_us, shot_ev);
       if (emit_shot && target_valid_)
@@ -465,11 +488,9 @@ class BevyGimbal
 
   void Tick()
   {
+    TalosIpc::RuntimeState rt{};
+    const bool has_rt = shm_->ReadRuntimeState(rt);
     const uint64_t now_us = NowUs();
-    if (now_us == 0)
-    {
-      return;
-    }
     bool emit_shot = false;
     bool emit_state = false;
     BevyRefereeTypes::BevyLauncherShotEvent shot_ev{};
@@ -477,18 +498,74 @@ class BevyGimbal
 
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      CoolHeatLocked(now_us);
-      emit_shot = PromoteDueShotLocked(now_us, shot_ev);
-      if (target_valid_ && (emit_shot || (in_flight_fire_ && shm_->IsGimbalCmdConsumed()) ||
-                            (!in_flight_fire_ && pending_fire_pulses_ > 0U)))
+      if (has_rt && rt.launcher_enabled != 0U)
       {
-        PublishGimbalCmdLocked();
+        authoritative_launcher_ = true;
+        if (latched_fire_ && shm_->IsGimbalCmdConsumed())
+        {
+          latched_fire_ = false;
+          if (!fire_intent_ && target_valid_)
+          {
+            PublishGimbalCmdLocked();
+          }
+        }
+        current_heat_ = rt.current_heat;
+        heat_limit_ = rt.heat_limit;
+        cooling_rate_ = rt.cooling_rate;
+        bullet_speed_ = rt.bullet_speed_mps;
+        can_fire_auth_ = (rt.can_fire != 0U);
+        last_reject_reason_ =
+            static_cast<BevyRefereeTypes::BevyLauncherRejectReason>(rt.last_reject_reason);
+        const uint64_t rt_now_us = rt.timestamp_ns / 1000ULL;
+        if (rt.shot_count > shot_count_)
+        {
+          shot_count_ = rt.shot_count;
+          last_fire_us_ = rt.last_fire_time_ns / 1000ULL;
+          if (rt.last_shot_interval_us > 0U)
+          {
+            current_fire_frequency_hz_ =
+                1000000.0f / static_cast<float>(rt.last_shot_interval_us);
+          }
+          shot_ev.shot_id = shot_count_;
+          shot_ev.request_time_us = last_request_us_;
+          shot_ev.fire_time_us = last_fire_us_;
+          shot_ev.shot_interval_us = rt.last_shot_interval_us;
+          shot_ev.bullet_speed = bullet_speed_;
+          shot_ev.heat_before = std::max(0.0f, current_heat_ - single_shot_heat_);
+          shot_ev.heat_after = current_heat_;
+          shot_ev.heat_limit = heat_limit_;
+          shot_ev.cooling_rate = cooling_rate_;
+          shot_ev.single_shot_heat = single_shot_heat_;
+          shot_ev.fire_delay_s = static_cast<float>(fire_delay_us_) * 1e-6f;
+          shot_ev.min_fire_interval_s = static_cast<float>(min_fire_interval_us_) * 1e-6f;
+          emit_shot = true;
+        }
+        if (emit_shot || rt_now_us >= last_state_pub_us_ + state_publish_period_us_)
+        {
+          last_state_pub_us_ = rt_now_us;
+          state = BuildStateLocked(rt_now_us > 0ULL ? rt_now_us : now_us);
+          emit_state = true;
+        }
       }
-      if (emit_shot || now_us - last_state_pub_us_ >= state_publish_period_us_)
+      else
       {
-        last_state_pub_us_ = now_us;
-        state = BuildStateLocked(now_us);
-        emit_state = true;
+        if (now_us == 0)
+        {
+          return;
+        }
+        CoolHeatLocked(now_us);
+        emit_shot = PromoteDueShotLocked(now_us, shot_ev);
+        if (target_valid_ && (emit_shot || (in_flight_fire_ && shm_->IsGimbalCmdConsumed()) ||
+                              (!in_flight_fire_ && pending_fire_pulses_ > 0U)))
+        {
+          PublishGimbalCmdLocked();
+        }
+        if (emit_shot || now_us - last_state_pub_us_ >= state_publish_period_us_)
+        {
+          last_state_pub_us_ = now_us;
+          state = BuildStateLocked(now_us);
+          emit_state = true;
+        }
       }
     }
 
@@ -504,10 +581,10 @@ class BevyGimbal
 
   std::shared_ptr<TalosIpc::TalosShmClient> shm_;
   std::function<uint64_t()> clock_us_;
-  const float bullet_speed_;
+  float bullet_speed_;
   const float single_shot_heat_;
-  const float heat_limit_;
-  const float cooling_rate_;
+  float heat_limit_;
+  float cooling_rate_;
   const float max_fire_frequency_hz_;
   const uint64_t fire_delay_us_;
   const uint64_t min_fire_interval_us_;
@@ -539,6 +616,10 @@ class BevyGimbal
   uint64_t shot_count_{0};
   uint32_t pending_fire_pulses_{0};
   bool in_flight_fire_{false};
+  bool authoritative_launcher_{false};
+  bool fire_intent_{false};
+  bool latched_fire_{false};
+  bool can_fire_auth_{true};
   bool pending_fire_{false};
   float current_heat_{0.0f};
   float current_fire_frequency_hz_{0.0f};

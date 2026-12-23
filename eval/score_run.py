@@ -80,6 +80,99 @@ def compute_rm2027_spread_sigma_m(panel_xy_pts):
     return percentile([math.hypot(x - mx, y - my) for x, y in panel_xy_pts], 0.5)
 
 
+def load_bevy_events(path):
+    grouped = {"launch": [], "impact": []}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        ev = json.loads(line)
+        kind = ev.get("t")
+        if kind in grouped:
+            grouped[kind].append(ev)
+    return grouped
+
+
+def score_l0_bevy_authoritative(trace, meta, bevy_events, duration_s):
+    """Paradigm A authoritative L0 scoring directly from Bevy's launch and sub-step ToI events."""
+    launches = sorted(
+        bevy_events.get("launch", []),
+        key=lambda e: (int(e["fire_us"]), int(e["shot_id"])),
+    )
+    impacts_by_id = {int(e["shot_id"]): e for e in bevy_events.get("impact", [])}
+
+    hits = 0
+    core_hits = 0
+    low_vn_rejected = 0
+    cooldown_rejected = 0
+    hit_dists_cm = []
+    hit_panel_xy = []
+    hit_times_us = []
+    first_us = trace.min_us
+
+    launches_for_l3 = []
+    for lch in launches:
+        sid = int(lch["shot_id"])
+        launches_for_l3.append(
+            {
+                "id": sid,
+                "fire_us": int(lch["fire_us"]),
+                "v": float(lch["v"]),
+                "muzzle_pos": lch.get("muzzle_pos"),
+                "muzzle_dir": lch.get("muzzle_dir"),
+            }
+        )
+        imp = impacts_by_id.get(sid)
+        if imp is None:
+            continue
+        if imp.get("hit"):
+            hits += 1
+            if imp.get("core_hit"):
+                core_hits += 1
+            hit_dists_cm.append(math.hypot(float(imp["u_m"]), float(imp["v_m"])) * 100.0)
+            hit_panel_xy.append((float(imp["panel_x_m"]), float(imp["panel_y_m"])))
+            hit_times_us.append(int(imp["t_hit_us"]))
+        else:
+            outcome = imp.get("outcome")
+            if outcome == "low_vn":
+                low_vn_rejected += 1
+            elif outcome == "cooldown":
+                cooldown_rejected += 1
+
+    n_shots = len(launches)
+    hit_rate = (hits / n_shots) if n_shots > 0 else 0.0
+    core_hit_rate = (core_hits / n_shots) if n_shots > 0 else 0.0
+    hits_per_sec = hits / max(1e-6, duration_s)
+    combat_score = hits * math.sqrt(hit_rate)
+    ttfh_s = ((min(hit_times_us) - first_us) * 1e-6) if hit_times_us else None
+    sigma_m = compute_rm2027_spread_sigma_m(hit_panel_xy)
+    l0 = {
+        "referee": "bevy_physics_toi",
+        "shots": n_shots,
+        "hits": hits,
+        "core_hits": core_hits,
+        "shots_truncated_in_flight": 0,
+        "low_vn_rejected": low_vn_rejected,
+        "cooldown_rejected": cooldown_rejected,
+        "hit_rate": hit_rate,
+        "core_hit_rate": core_hit_rate,
+        "hits_per_sec": hits_per_sec,
+        "ttfh_s": ttfh_s,
+        "combat_score": combat_score,
+        "hit_center_dist_p50_cm": percentile(hit_dists_cm, 0.5),
+        "spread_sigma_cm": (sigma_m * 100.0) if sigma_m is not None else None,
+        "strike_panel_mm": [
+            round(meta.strike_half_width_m * 2000.0, 1),
+            round(meta.strike_half_height_m * 2000.0, 1),
+        ],
+        "core_panel_mm": [
+            round(meta.core_half_width_m * 2000.0, 1),
+            round(meta.core_half_height_m * 2000.0, 1),
+        ],
+    }
+    return l0, launches_for_l3
+
+
 def score_l0_l3(trace, meta, shots, duration_s, drag_k=DRAG_K):
     shot_results = []
     truncated_shots = 0
@@ -89,7 +182,15 @@ def score_l0_l3(trace, meta, shots, duration_s, drag_k=DRAG_K):
         if fire_us > trace.max_us:
             truncated_shots += 1
             continue
-        res = judge_shot(trace, meta, fire_us, float(s["v"]), drag_k=drag_k)
+        res = judge_shot(
+            trace,
+            meta,
+            fire_us,
+            float(s["v"]),
+            drag_k=drag_k,
+            muzzle_pos=s.get("muzzle_pos"),
+            muzzle_dir=s.get("muzzle_dir"),
+        )
         if res.get("truncated"):
             truncated_shots += 1
             continue
@@ -332,6 +433,7 @@ def main():
     parser.add_argument("--truth", type=Path, required=True)
     parser.add_argument("--meta", type=Path)
     parser.add_argument("--bevy-stats", type=Path)
+    parser.add_argument("--bevy-events", type=Path)
     parser.add_argument("--events", type=Path, required=True)
     parser.add_argument("--summary", type=Path, required=True)
     parser.add_argument("--scenario", type=Path, required=True)
@@ -341,6 +443,7 @@ def main():
 
     meta_path = args.meta if args.meta else Path(str(args.truth) + ".meta.json")
     stats_path = args.bevy_stats if args.bevy_stats else Path(str(args.truth) + ".bevy_stats.json")
+    bevy_events_path = args.bevy_events if args.bevy_events else Path(str(args.truth) + ".bevy_events.jsonl")
     if not meta_path.is_file():
         raise FileNotFoundError(f"missing truth metadata: {meta_path}")
 
@@ -351,7 +454,24 @@ def main():
     events = load_events(args.events)
     duration_s = max(1e-3, (trace.max_us - trace.min_us) * 1e-6)
 
-    l0, l3, shot_results = score_l0_l3(trace, meta, events["shot"], duration_s)
+    rk4_crosscheck = None
+    if bevy_events_path.is_file():
+        bevy_events = load_bevy_events(bevy_events_path)
+        l0, launches_for_l3 = score_l0_bevy_authoritative(trace, meta, bevy_events, duration_s)
+        rk4_l0, l3, shot_results = score_l0_l3(trace, meta, launches_for_l3, duration_s)
+        rk4_crosscheck = {
+            "shots": rk4_l0["shots"],
+            "hits": rk4_l0["hits"],
+            "core_hits": rk4_l0["core_hits"],
+            "shots_truncated_in_flight": rk4_l0["shots_truncated_in_flight"],
+            "low_vn_rejected": rk4_l0["low_vn_rejected"],
+            "cooldown_rejected": rk4_l0["cooldown_rejected"],
+            "spread_sigma_cm": rk4_l0["spread_sigma_cm"],
+        }
+    else:
+        l0, l3, shot_results = score_l0_l3(trace, meta, events["shot"], duration_s)
+        l0["referee"] = "rk4_legacy"
+
     l1 = score_l1(trace, meta, events["d"])
     l2 = score_l2(trace, meta, events["k"])
     l4 = score_l4(events, summary)
@@ -372,25 +492,28 @@ def main():
         "L4": l4,
         "shot_count_logged": len(shot_results),
     }
+    if rk4_crosscheck is not None:
+        report["rk4_crosscheck"] = rk4_crosscheck
     if stats_path.is_file():
         report["bevy_physics"] = json.loads(stats_path.read_text(encoding="utf-8"))
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    bevy_str = ""
-    if "bevy_physics" in report:
+    aux_str = ""
+    if rk4_crosscheck is not None:
+        aux_str = (
+            f" rk4={rk4_crosscheck['hits']}/{rk4_crosscheck['shots']}"
+            f"(lv={rk4_crosscheck['low_vn_rejected']},cd={rk4_crosscheck['cooldown_rejected']})"
+        )
+    elif "bevy_physics" in report:
         bp = report["bevy_physics"]
-        bevy_str = f" bevy={bp.get('accurate_hits', 0)}/{bp.get('launches', 0)}"
-        b_lv = bp.get("low_vn_rejected", 0)
-        b_cd = bp.get("cooldown_rejected", 0)
-        if b_lv or b_cd:
-            bevy_str += f"(lv={b_lv},cd={b_cd})"
+        aux_str = f" bevy={bp.get('accurate_hits', 0)}/{bp.get('launches', 0)}"
     sigma_str = f"{l0['spread_sigma_cm']:.2f}cm" if l0["spread_sigma_cm"] is not None else "n/a"
     print(
-        f"[score] {report['scenario_id']} dur={duration_s:.2f}s "
+        f"[score] {report['scenario_id']} ref={l0.get('referee')} dur={duration_s:.2f}s "
         f"L0: hits={l0['hits']}/{l0['shots']} ({l0['hit_rate']*100:.1f}%) "
-        f"core={l0['core_hits']}/{l0['shots']} sigma={sigma_str} "
-        f"cs={l0['combat_score']:.2f}{bevy_str} | "
+        f"core={l0['core_hits']}/{l0['shots']} rej(lv={l0['low_vn_rejected']},cd={l0['cooldown_rejected']}) "
+        f"sigma={sigma_str} cs={l0['combat_score']:.2f}{aux_str} | "
         f"L1: rec={l1['recall']*100:.1f}% prec={l1['precision']*100:.1f}% "
         f"num={l1['number_accuracy']*100:.1f}% rmse={l1['corner_rmse_px'] or -1:.2f}px | "
         f"L2: cont={l2['track_continuity']*100:.1f}% "

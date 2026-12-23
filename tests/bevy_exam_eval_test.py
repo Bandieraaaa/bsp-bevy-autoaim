@@ -22,7 +22,14 @@ from geometry import (  # noqa: E402
     rot_z,
     yaw_pitch_from_dir_aim,
 )
-from score_run import compute_rm2027_spread_sigma_m, score_l0_l3, score_l1, score_l2, score_l4  # noqa: E402
+from score_run import (  # noqa: E402
+    compute_rm2027_spread_sigma_m,
+    score_l0_bevy_authoritative,
+    score_l0_l3,
+    score_l1,
+    score_l2,
+    score_l4,
+)
 
 
 def make_meta():
@@ -283,6 +290,51 @@ class BevyExamEvalTest(unittest.TestCase):
         pts = [(0.06, 0.06), (0.09, 0.06), (0.06, 0.01)]
         self.assertAlmostEqual(compute_rm2027_spread_sigma_m(pts), 0.03, places=9)
         self.assertIsNone(compute_rm2027_spread_sigma_m([]))
+
+    def test_paradigm_a_authoritative_bevy_events(self):
+        meta = make_meta()
+        cam_pos = (0.0, 0.0, 0.5)
+        veh_pos = (0.0, 3.0, 0.5)
+        id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        ideal_elev, _ = solve_ideal_elevation(22.0, 3.0 - 0.21, 0.0, drag_k=DRAG_K)
+        trace = TruthTrace(
+            [
+                TruthSample(0, cam_pos, rot_x(ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(1_000_000, cam_pos, rot_x(ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+            ]
+        )
+        muzzle_dir = [0.0, math.cos(ideal_elev), math.sin(ideal_elev)]
+        bevy_events = {
+            "launch": [
+                {"t": "launch", "shot_id": 1, "fire_us": 0, "v": 22.0, "muzzle_pos": list(cam_pos), "muzzle_dir": muzzle_dir},
+                {"t": "launch", "shot_id": 2, "fire_us": 52_000, "v": 22.0, "muzzle_pos": list(cam_pos), "muzzle_dir": muzzle_dir},
+                {"t": "launch", "shot_id": 3, "fire_us": 104_000, "v": 22.0, "muzzle_pos": list(cam_pos), "muzzle_dir": muzzle_dir},
+                {"t": "launch", "shot_id": 4, "fire_us": 156_000, "v": 22.0, "muzzle_pos": list(cam_pos), "muzzle_dir": muzzle_dir},
+                {"t": "launch", "shot_id": 5, "fire_us": 208_000, "v": 22.0, "muzzle_pos": list(cam_pos), "muzzle_dir": muzzle_dir},
+            ],
+            "impact": [
+                {"t": "impact", "shot_id": 1, "plate": "front", "hit": True, "core_hit": True, "outcome": "accepted", "t_hit_us": 130_000, "u_m": 0.0, "v_m": 0.0, "panel_x_m": 0.06, "panel_y_m": 0.06},
+                {"t": "impact", "shot_id": 2, "plate": "front", "hit": True, "core_hit": False, "outcome": "accepted", "t_hit_us": 182_000, "u_m": 0.03, "v_m": 0.04, "panel_x_m": 0.09, "panel_y_m": 0.06},
+                {"t": "impact", "shot_id": 3, "plate": "front", "hit": True, "core_hit": True, "outcome": "accepted", "t_hit_us": 234_000, "u_m": 0.0, "v_m": -0.05, "panel_x_m": 0.06, "panel_y_m": 0.01},
+                {"t": "impact", "shot_id": 4, "plate": "front", "hit": False, "core_hit": False, "outcome": "low_vn", "t_hit_us": 286_000, "u_m": 0.0, "v_m": 0.0, "panel_x_m": 0.06, "panel_y_m": 0.06},
+                {"t": "impact", "shot_id": 5, "plate": "front", "hit": False, "core_hit": False, "outcome": "cooldown", "t_hit_us": 310_000, "u_m": 0.0, "v_m": 0.0, "panel_x_m": 0.06, "panel_y_m": 0.06},
+            ],
+        }
+        l0, launches = score_l0_bevy_authoritative(trace, meta, bevy_events, 1.0)
+        self.assertEqual(l0["referee"], "bevy_physics_toi")
+        self.assertEqual(l0["shots"], 5)
+        self.assertEqual(l0["hits"], 3)
+        self.assertEqual(l0["core_hits"], 2)
+        self.assertEqual(l0["low_vn_rejected"], 1)
+        self.assertEqual(l0["cooldown_rejected"], 1)
+        self.assertAlmostEqual(l0["ttfh_s"], 0.130, places=6)
+        self.assertAlmostEqual(l0["spread_sigma_cm"], 3.0, places=6)
+        self.assertEqual(len(launches), 5)
+
+        # Explicit muzzle_pos/muzzle_dir ray in judge_shot hits front plate cleanly.
+        res_ray = judge_shot(trace, meta, 0, 22.0, drag_k=DRAG_K, muzzle_pos=cam_pos, muzzle_dir=muzzle_dir)
+        self.assertTrue(res_ray["hit"])
+        self.assertTrue(res_ray["core_hit"])
 
 
 if __name__ == "__main__":

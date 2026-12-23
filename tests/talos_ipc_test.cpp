@@ -129,6 +129,30 @@ void TestTripleBufferAndHandshake()
   Check(client.ReadGroundTruthCounts(gt_t, gt_r) && gt_t == 0 && gt_r == 0,
         "ground truth counts initially zero");
 
+  // Verify RuntimeState telemetry roundtrip.
+  meta->runtime_state.timestamp_ns = 999000000ULL;
+  meta->runtime_state.following = 1U;
+  meta->runtime_state.launcher_enabled = 1U;
+  meta->runtime_state.can_fire = 1U;
+  meta->runtime_state.last_reject_reason = 2U;
+  meta->runtime_state.shot_count = 7U;
+  meta->runtime_state.current_heat = 45.5f;
+  meta->runtime_state.heat_limit = 240.0f;
+  meta->runtime_state.cooling_rate = 40.0f;
+  meta->runtime_state.bullet_speed_mps = 22.0f;
+  meta->runtime_state.last_fire_time_ns = 888000000ULL;
+  meta->runtime_state.last_shot_interval_us = 52000U;
+  TalosIpc::RuntimeState rt_out{};
+  Check(client.ReadRuntimeState(rt_out) && rt_out.launcher_enabled == 1U &&
+            rt_out.can_fire == 1U && rt_out.last_reject_reason == 2U &&
+            rt_out.shot_count == 7U && std::abs(rt_out.current_heat - 45.5f) < 1e-4f &&
+            std::abs(rt_out.heat_limit - 240.0f) < 1e-4f &&
+            std::abs(rt_out.cooling_rate - 40.0f) < 1e-4f &&
+            std::abs(rt_out.bullet_speed_mps - 22.0f) < 1e-4f &&
+            rt_out.last_fire_time_ns == 888000000ULL &&
+            rt_out.last_shot_interval_us == 52000U,
+        "runtime state telemetry roundtrip");
+
   ::munmap(pool, TalosIpc::IMAGE_POOL_SIZE);
   ::munmap(meta, sizeof(TalosIpc::ShmMetaRegion));
   ::unlink(meta_path.c_str());

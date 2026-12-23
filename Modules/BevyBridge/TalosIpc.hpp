@@ -213,9 +213,23 @@ struct alignas(64) RuntimeState
 {
   uint64_t timestamp_ns{0};
   uint8_t following{0};
-  uint8_t _pad[55]{};
+  uint8_t launcher_enabled{0};
+  uint8_t can_fire{0};
+  uint8_t last_reject_reason{0};
+  uint32_t shot_count{0};
+  float current_heat{0.0f};
+  float heat_limit{0.0f};
+  float cooling_rate{0.0f};
+  float bullet_speed_mps{0.0f};
+  uint64_t last_fire_time_ns{0};
+  uint32_t last_shot_interval_us{0};
+  uint8_t _pad[20]{};
 };
 static_assert(sizeof(RuntimeState) == 64);
+static_assert(offsetof(RuntimeState, shot_count) == 12);
+static_assert(offsetof(RuntimeState, current_heat) == 16);
+static_assert(offsetof(RuntimeState, last_fire_time_ns) == 32);
+static_assert(offsetof(RuntimeState, last_shot_interval_us) == 40);
 
 struct ShmMetaRegion
 {
@@ -435,6 +449,18 @@ class TalosShmClient
       return true;
     }
     return !TripleBufferHasNew(meta_->gimbal_cmd);
+  }
+
+  bool ReadRuntimeState(RuntimeState& out) const
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (meta_ == nullptr)
+    {
+      out = RuntimeState{};
+      return false;
+    }
+    out = meta_->runtime_state;
+    return true;
   }
 
   bool ReadGroundTruthCounts(uint32_t& target_count, uint32_t& rune_count) const

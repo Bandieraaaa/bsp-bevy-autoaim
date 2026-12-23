@@ -114,6 +114,7 @@ def run_one_scenario(bevy_dir, bridge_dir, scenario_path, run_dir, args, capture
     truth_path = run_dir / "truth_trace.tsv"
     meta_path = Path(str(truth_path) + ".meta.json")
     stats_path = Path(str(truth_path) + ".bevy_stats.json")
+    bevy_events_path = Path(str(truth_path) + ".bevy_events.jsonl")
     report_path = run_dir / "eval_report.json"
 
     for p in (SHM_META_PATH, SHM_POOL_PATH):
@@ -262,13 +263,20 @@ def run_one_scenario(bevy_dir, bridge_dir, scenario_path, run_dir, args, capture
                     break
 
     summary = read_json(summary_path, summary)
-    if not (truth_path.is_file() and meta_path.is_file() and eval_log_path.is_file() and summary_path.is_file()):
+    if not (
+        truth_path.is_file()
+        and meta_path.is_file()
+        and bevy_events_path.is_file()
+        and eval_log_path.is_file()
+        and summary_path.is_file()
+    ):
         raise RuntimeError(f"Scenario {scenario['id']} ended ({reason}) without required logs in {run_dir}")
 
     score_cmd = [
         sys.executable, str(bridge_dir / "eval" / "score_run.py"),
         "--truth", str(truth_path),
         "--meta", str(meta_path),
+        "--bevy-events", str(bevy_events_path),
         "--events", str(eval_log_path),
         "--summary", str(summary_path),
         "--scenario", str(scenario_path),
@@ -327,18 +335,19 @@ def main():
     lines = [
         "# Bevy Exam Evaluation Summary",
         "",
-        "| Scenario | Sim(s) | Hits/Shots | CoreHits | BevyPhys | HitRate | CS | Sigma(cm) | Recall | Prec | NumAcc | CornerRMSE(px) | Cont | 0ms(m) | 200ms(m) | E2E p95(ms) | AntiCheat | Safe |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: |",
+        "| Scenario | Sim(s) | Hits/Shots | CoreHits | RK4Check | Rej(lv/cd) | HitRate | CS | Sigma(cm) | Recall | Prec | NumAcc | CornerRMSE(px) | Cont | 0ms(m) | 200ms(m) | E2E p95(ms) | AntiCheat | Safe |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: |",
     ]
     for r in reports:
         l0, l1, l2, l4 = r["L0"], r["L1"], r["L2"], r["L4"]
-        bp = r.get("bevy_physics", {})
-        bp_str = f"{bp.get('accurate_hits', '-')}/{bp.get('launches', '-')}" if bp else "-"
+        rk = r.get("rk4_crosscheck", {})
+        rk_str = f"{rk.get('hits', '-')}/{rk.get('shots', '-')}" if rk else "-"
+        rej_str = f"{l0.get('low_vn_rejected', 0)}/{l0.get('cooldown_rejected', 0)}"
         sigma_val = l0.get("spread_sigma_cm")
         sigma_str = f"{sigma_val:.2f}" if sigma_val is not None else "-"
         lines.append(
             f"| {r['scenario_id']} | {r['sim_duration_s']:.2f} | {l0['hits']}/{l0['shots']} | "
-            f"{l0.get('core_hits', '-')}/{l0['shots']} | {bp_str} | "
+            f"{l0.get('core_hits', '-')}/{l0['shots']} | {rk_str} | {rej_str} | "
             f"{l0['hit_rate']*100:.1f}% | {l0['combat_score']:.2f} | {sigma_str} | {l1['recall']*100:.1f}% | "
             f"{l1['precision']*100:.1f}% | {l1['number_accuracy']*100:.1f}% | "
             f"{(l1['corner_rmse_px'] or 0):.2f} | {l2['track_continuity']*100:.1f}% | "

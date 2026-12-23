@@ -12,6 +12,7 @@ from geometry import (
     v_norm,
     v_scale,
     v_sub,
+    v_unit,
     world_to_aim_point,
     world_to_aim_vec,
     wrap_rad,
@@ -126,7 +127,16 @@ def _facing_plate_miss(pos_w, vel_w, sample, meta, cam_pos):
     return best
 
 
-def judge_shot(trace, meta, fire_time_us, bullet_speed, drag_k=DRAG_K, dt=DEFAULT_DT_S):
+def judge_shot(
+    trace,
+    meta,
+    fire_time_us,
+    bullet_speed,
+    drag_k=DRAG_K,
+    dt=DEFAULT_DT_S,
+    muzzle_pos=None,
+    muzzle_dir=None,
+):
     """Simulate one projectile from muzzle pose at fire_time_us against moving armor plates."""
     half_w = meta.strike_half_width_m
     half_h = meta.strike_half_height_m
@@ -134,8 +144,8 @@ def judge_shot(trace, meta, fire_time_us, bullet_speed, drag_k=DRAG_K, dt=DEFAUL
     core_hh = meta.core_half_height_m
     min_vn = meta.min_impact_normal_speed_mps
     launch = trace.at(fire_time_us)
-    dir_w = barrel_direction_world(launch)
-    p0 = launch.cam_pos
+    dir_w = v_unit(tuple(muzzle_dir)) if muzzle_dir is not None else barrel_direction_world(launch)
+    p0 = tuple(muzzle_pos) if muzzle_pos is not None else launch.cam_pos
     v0 = v_scale(dir_w, bullet_speed)
     state = (p0[0], p0[1], p0[2], v0[0], v0[1], v0[2])
 
