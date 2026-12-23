@@ -1,0 +1,8 @@
+build/
+.exam-runs/
+__pycache__/
+*.pyc
+run_summary.json
+shots.tsv
+eval_events.jsonl
+truth_trace.tsv*
