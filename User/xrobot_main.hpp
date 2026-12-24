@@ -88,7 +88,7 @@ inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
       .outpost_max_temp_lost_s = 0.75,
       .off_hold_s = 0.2,
       .off_dead_s = 1.0,
-      .latency_s = 0.018,
+      .latency_s = 0.003,
       .bullet_speed = 22.0,
       .select =
           {
@@ -152,7 +152,7 @@ inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
       .ballistic_min_elevation_deg = -20.0,
       .ballistic_max_elevation_deg = 35.0,
       .auto_fire = true,
-      .system_latency_s = 0.018,
+      .system_latency_s = 0.003,
       .fire_delay_s = 0.0,
       .min_fire_threshold = 0.003,
       .max_fire_threshold = 0.05,
@@ -213,7 +213,7 @@ inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
       .single_shot_heat = 10.0f,
       .shooter_heat_limit = 240.0f,
       .shooter_cooling_value = 40.0f,
-      .max_fire_frequency_hz = 20.0f,
+      .max_fire_frequency_hz = 19.0f,
       .fire_delay_ms = 30.0f,
       .state_publish_period_ms = 10,
   };

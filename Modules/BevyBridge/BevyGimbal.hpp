@@ -53,7 +53,7 @@ class BevyGimbal
     float single_shot_heat = 10.0f;
     float shooter_heat_limit = 240.0f;
     float shooter_cooling_value = 40.0f;
-    float max_fire_frequency_hz = 20.0f;
+    float max_fire_frequency_hz = 19.0f;
     float fire_delay_ms = 30.0f;
     int state_publish_period_ms = 10;
   };
@@ -64,7 +64,7 @@ class BevyGimbal
                  .single_shot_heat = 10.0f,
                  .shooter_heat_limit = 240.0f,
                  .shooter_cooling_value = 40.0f,
-                 .max_fire_frequency_hz = 20.0f,
+                 .max_fire_frequency_hz = 19.0f,
                  .fire_delay_ms = 30.0f,
                  .state_publish_period_ms = 10,
              },
