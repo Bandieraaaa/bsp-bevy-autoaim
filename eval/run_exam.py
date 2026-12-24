@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automated Bevy + LibXR batch runner for S1-S3 exam evaluation."""
+"""Automated Bevy + LibXR batch runner for S1-S4 exam evaluation."""
 import argparse
 import json
 import os
@@ -303,9 +303,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bevy-dir", type=Path, default=Path("/home/bandiera/Desktop/autoaim_ws/bevy_robomaster_simulator"))
     parser.add_argument("--bridge-dir", type=Path, default=Path(__file__).resolve().parents[1])
-    parser.add_argument("--scenarios", nargs="+", default=["s1_public", "s2_public", "s3_public"])
+    parser.add_argument("--scenarios", nargs="+", default=["s1_public", "s2_public", "s3_public", "s4_public"])
     parser.add_argument("--duration-override-s", type=float, default=0.0)
-    parser.add_argument("--tail-s", type=float, default=0.6)
+    parser.add_argument("--tail-s", type=float, default=0.8)
     parser.add_argument("--startup-timeout-sec", type=float, default=45.0)
     parser.add_argument("--wall-timeout-sec", type=float, default=180.0)
     parser.add_argument("--display", default=os.environ.get("DISPLAY", ":0"))
