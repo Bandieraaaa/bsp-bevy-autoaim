@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automated Bevy + LibXR batch runner for S1-S4 exam evaluation."""
+"""Automated Bevy + LibXR batch runner for S1-S6 exam evaluation."""
 import argparse
 import json
 import os
@@ -62,16 +62,16 @@ def read_shm_gt_counts():
         return None
 
 
-def find_bevy_env(bevy_dir, display):
+def find_bevy_env(bevy_dir, display, profile="release"):
     env = os.environ.copy()
     env["DISPLAY"] = display
     env["BEVY_ASSET_ROOT"] = str(bevy_dir)
     env["CARGO_MANIFEST_DIR"] = str(bevy_dir)
     lib_dirs = []
-    for p in (bevy_dir / "target" / "debug").rglob("libbevy_dylib.so"):
+    for p in (bevy_dir / "target" / profile).rglob("libbevy_dylib.so"):
         lib_dirs.append(str(p.parent))
         break
-    deps_dir = bevy_dir / "target" / "debug" / "deps"
+    deps_dir = bevy_dir / "target" / profile / "deps"
     if deps_dir.is_dir():
         lib_dirs.append(str(deps_dir))
     try:
@@ -123,10 +123,10 @@ def run_one_scenario(bevy_dir, bridge_dir, scenario_path, run_dir, args, capture
         except FileNotFoundError:
             pass
 
-    bevy_bin = bevy_dir / "target" / "debug" / "daedalus"
+    bevy_bin = bevy_dir / "target" / args.bevy_profile / "daedalus"
     bridge_bin = bridge_dir / "build" / "rm_auto_aim_bevy"
 
-    bevy_env = find_bevy_env(bevy_dir, args.display)
+    bevy_env = find_bevy_env(bevy_dir, args.display, args.bevy_profile)
     bevy_env["DAEDALUS_AUTOAIM_ON_START"] = "1"
     bevy_env["DAEDALUS_HIDE_GROUND_TRUTH"] = "1"
     bevy_env["DAEDALUS_EXAM_SCENARIO"] = str(scenario_path.resolve())
@@ -302,8 +302,9 @@ def run_one_scenario(bevy_dir, bridge_dir, scenario_path, run_dir, args, capture
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bevy-dir", type=Path, default=Path("/home/bandiera/Desktop/autoaim_ws/bevy_robomaster_simulator"))
+    parser.add_argument("--bevy-profile", choices=["release", "debug"], default="release")
     parser.add_argument("--bridge-dir", type=Path, default=Path(__file__).resolve().parents[1])
-    parser.add_argument("--scenarios", nargs="+", default=["s1_public", "s2_public", "s3_public", "s4_public"])
+    parser.add_argument("--scenarios", nargs="+", default=["s1_public", "s2_public", "s3_public", "s4_public", "s5_public", "s6_public"])
     parser.add_argument("--duration-override-s", type=float, default=0.0)
     parser.add_argument("--tail-s", type=float, default=0.8)
     parser.add_argument("--startup-timeout-sec", type=float, default=45.0)

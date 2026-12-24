@@ -2,6 +2,7 @@
 
 #include <memory>
 
+#include "FilterParams.hpp"
 #include "Aimer.hpp"
 #include "ArmorDetector.hpp"
 #include "ArmorTracker.hpp"
@@ -18,6 +19,9 @@ namespace AutoAimRunConfig
 {
 static_assert(AutoAim::SMALL_ARMOR_HALF_WIDTH == 0.06507 &&
               AutoAim::ARMOR_HALF_HEIGHT == 0.02808);
+static_assert(Vehicle::FilterParams{}.chassis.v_max == 5.5 &&
+              Vehicle::FilterParams{}.chassis.a_max == 10.0 &&
+              Vehicle::FilterParams{}.chassis.alpha_max == 48.0);
 // Matches bevy_robomaster_simulator config.toml: 1440x1080, vertical FOV = 26.115 deg.
 inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
     .native_width = 1440,
@@ -130,7 +134,7 @@ inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
               .sig_g = 0.25,
               .q_g = 1e-5,
               .threshold = {15.0, 25.0, 30.0},
-              .agile_q_a = 2.0,
+              .agile_q_a = 100.0,
               .agile_threshold = {10.0, 25.0, 30.0},
           },
   };
@@ -198,7 +202,7 @@ inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
       .lead_calibration_monitor_threshold_s = 0.003,
       .lead_calibration_monitor_batches = 3,
       .lead_calibration_max_distance_m = 4.0,
-      .ignore_radial_velocity = {false},
+      .ignore_radial_velocity = false,
   };
   static Aimer aimer("gimbal", xr_aimer_cfg);
 
