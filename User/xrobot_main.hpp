@@ -68,7 +68,7 @@ inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
   static const DetectorSettings xr_armor_detector_settings = {
       .camera_name = "gimbal",
       .model_dir = "models",
-      .detector_model = "armor_det_v9.onnx",
+      .detector_model = "armor_det_v9_fp16.engine",
       .number_model = "armor_num_v1.onnx",
       .openvino_device = "CPU",
       .min_confidence = 0.4F,
@@ -88,7 +88,7 @@ inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
       .outpost_max_temp_lost_s = 0.75,
       .off_hold_s = 0.2,
       .off_dead_s = 1.0,
-      .latency_s = 0.07,
+      .latency_s = 0.018,
       .bullet_speed = 22.0,
       .select =
           {
@@ -152,7 +152,7 @@ inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
       .ballistic_min_elevation_deg = -20.0,
       .ballistic_max_elevation_deg = 35.0,
       .auto_fire = true,
-      .system_latency_s = 0.050,
+      .system_latency_s = 0.018,
       .fire_delay_s = 0.0,
       .min_fire_threshold = 0.003,
       .max_fire_threshold = 0.05,
@@ -192,7 +192,7 @@ inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
       .referee_cooling_add_buff = false,
       .lead_calibration = false,
       .lead_calibration_batches = 5,
-      .lead_calibration_max_adjust_s = 0.05,
+      .lead_calibration_max_adjust_s = 0.06,
       .lead_calibration_monitor_threshold_s = 0.003,
       .lead_calibration_monitor_batches = 3,
       .lead_calibration_max_distance_m = 4.0,

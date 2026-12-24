@@ -6,3 +6,4 @@ run_summary.json
 shots.tsv
 eval_events.jsonl
 truth_trace.tsv*
+models/armor_det_v9_fp16.engine
