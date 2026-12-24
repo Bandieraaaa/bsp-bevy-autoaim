@@ -16,6 +16,8 @@
 
 namespace AutoAimRunConfig
 {
+static_assert(AutoAim::SMALL_ARMOR_HALF_WIDTH == 0.06507 &&
+              AutoAim::ARMOR_HALF_HEIGHT == 0.02808);
 // Matches bevy_robomaster_simulator config.toml: 1440x1080, vertical FOV = 26.115 deg.
 inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
     .native_width = 1440,
@@ -88,7 +90,7 @@ inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
       .outpost_max_temp_lost_s = 0.75,
       .off_hold_s = 0.2,
       .off_dead_s = 1.0,
-      .latency_s = 0.003,
+      .latency_s = 0.008,
       .bullet_speed = 22.0,
       .select =
           {
@@ -152,7 +154,7 @@ inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
       .ballistic_min_elevation_deg = -20.0,
       .ballistic_max_elevation_deg = 35.0,
       .auto_fire = true,
-      .system_latency_s = 0.003,
+      .system_latency_s = 0.008,
       .fire_delay_s = 0.0,
       .min_fire_threshold = 0.003,
       .max_fire_threshold = 0.05,

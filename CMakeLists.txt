@@ -35,6 +35,9 @@ target_include_directories(${PROJECT_NAME} PUBLIC
     $<TARGET_PROPERTY:xr,INTERFACE_INCLUDE_DIRECTORIES>
     ${CMAKE_CURRENT_SOURCE_DIR}/User
 )
+target_include_directories(${PROJECT_NAME} BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/Modules/BevyBridge/override
+)
 
 add_executable(talos_ipc_test tests/talos_ipc_test.cpp)
 target_link_libraries(talos_ipc_test PUBLIC xr ${_xr_module_deps})
