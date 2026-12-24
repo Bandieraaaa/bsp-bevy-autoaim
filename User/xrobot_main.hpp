@@ -21,7 +21,9 @@ static_assert(AutoAim::SMALL_ARMOR_HALF_WIDTH == 0.06507 &&
               AutoAim::ARMOR_HALF_HEIGHT == 0.02808);
 static_assert(Vehicle::FilterParams{}.chassis.v_max == 5.5 &&
               Vehicle::FilterParams{}.chassis.a_max == 10.0 &&
-              Vehicle::FilterParams{}.chassis.alpha_max == 48.0);
+              Vehicle::FilterParams{}.chassis.alpha_max == 25.0 &&
+              Vehicle::FilterParams{}.q_a == 20.0 &&
+              Vehicle::FilterParams{}.q_al == 2.0);
 // Matches bevy_robomaster_simulator config.toml: 1440x1080, vertical FOV = 26.115 deg.
 inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
     .native_width = 1440,
@@ -159,12 +161,12 @@ inline constexpr CameraTypes::CameraCalibration SimCameraCalibration{
       .ballistic_max_elevation_deg = 35.0,
       .auto_fire = true,
       .system_latency_s = 0.011,
-      .fire_delay_s = 0.0,
+      .fire_delay_s = 0.03,
       .min_fire_threshold = 0.003,
       .max_fire_threshold = 0.05,
       .enable_mpc_plan = true,
-      .mpc_fire_thresh = 0.05,
-      .max_yaw_acc = 50.0,
+      .mpc_fire_thresh = 0.015,
+      .max_yaw_acc = 200.0,
       .q_yaw_pos = 9000000.0,
       .q_yaw_vel = 0.0,
       .r_yaw_acc = 1.0,
