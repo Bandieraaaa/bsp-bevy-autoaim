@@ -3,11 +3,11 @@ set -euo pipefail
 
 BEVY_DIR="/home/bandiera/Desktop/autoaim_ws/bevy_robomaster_simulator"
 BRIDGE_DIR="/home/bandiera/Desktop/autoaim_ws/bsp-bevy-autoaim"
-BEVY_BIN="${BEVY_DIR}/target/debug/daedalus"
-BRIDGE_BIN="${BRIDGE_DIR}/build/rm_auto_aim_bevy"
+BEVY_BIN="${BEVY_DIR}/target/release/daedalus"
+BRIDGE_BIN="${1:-${BRIDGE_DIR}/build/student_demo}"
 
 if [[ ! -x "${BEVY_BIN}" ]]; then
-  echo "Missing ${BEVY_BIN}; run cargo build in ${BEVY_DIR} first." >&2
+  echo "Missing ${BEVY_BIN}; run cargo build --release in ${BEVY_DIR} first." >&2
   exit 1
 fi
 if [[ ! -x "${BRIDGE_BIN}" ]]; then
@@ -29,10 +29,10 @@ cd "${BRIDGE_DIR}"
 BRIDGE_PID=$!
 
 cd "${BEVY_DIR}"
-BEVY_DYLIB_SO="$(find "${BEVY_DIR}/target/debug" -name 'libbevy_dylib.so' -print -quit || true)"
+BEVY_DYLIB_SO="$(find "${BEVY_DIR}/target/release" -name 'libbevy_dylib.so' -print -quit || true)"
 RUSTC_LIB="$(rustc --print target-libdir)"
 if [[ -n "${BEVY_DYLIB_SO}" ]]; then
-  export LD_LIBRARY_PATH="$(dirname "${BEVY_DYLIB_SO}"):${BEVY_DIR}/target/debug/deps:${RUSTC_LIB}:${LD_LIBRARY_PATH:-}"
+  export LD_LIBRARY_PATH="$(dirname "${BEVY_DYLIB_SO}"):${BEVY_DIR}/target/release/deps:${RUSTC_LIB}:${LD_LIBRARY_PATH:-}"
 else
   export LD_LIBRARY_PATH="${RUSTC_LIB}:${LD_LIBRARY_PATH:-}"
 fi

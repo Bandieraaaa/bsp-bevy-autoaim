@@ -128,8 +128,8 @@ def run_one_scenario(bevy_dir, bridge_dir, scenario_path, run_dir, args, capture
     if args.student_cmd:
         student_argv = shlex.split(args.student_cmd)
     else:
-        bridge_bin = bridge_dir / "build" / "rm_auto_aim_bevy"
-        student_argv = ["stdbuf", "-oL", "-eL", str(bridge_bin)]
+        default_bin = bridge_dir / "build" / "student_demo"
+        student_argv = ["stdbuf", "-oL", "-eL", str(default_bin)]
     student_cwd = args.student_cwd.resolve() if args.student_cwd else bridge_dir
 
     bevy_env = find_bevy_env(bevy_dir, args.display, args.bevy_profile)

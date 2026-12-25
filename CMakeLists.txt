@@ -12,7 +12,6 @@ endif()
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-find_package(OpenVINO REQUIRED COMPONENTS Runtime)
 set(LIBXR_LOG_OUTPUT_LEVEL 3)
 set(LIBXR_PRINT_INTEGER_ENABLE_64BIT ON CACHE BOOL "" FORCE)
 set(LIBXR_PRINT_FLOAT_ENABLE_DOUBLE ON CACHE BOOL "" FORCE)
@@ -34,9 +33,6 @@ target_link_libraries(${PROJECT_NAME} PUBLIC xr ${_xr_module_deps})
 target_include_directories(${PROJECT_NAME} PUBLIC
     $<TARGET_PROPERTY:xr,INTERFACE_INCLUDE_DIRECTORIES>
     ${CMAKE_CURRENT_SOURCE_DIR}/User
-)
-target_include_directories(${PROJECT_NAME} BEFORE PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/Modules/BevyBridge/override
 )
 
 add_executable(talos_ipc_test tests/talos_ipc_test.cpp)

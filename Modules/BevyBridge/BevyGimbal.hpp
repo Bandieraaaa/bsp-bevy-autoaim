@@ -81,8 +81,10 @@ class BevyGimbal
         state_publish_period_us_(
             static_cast<uint64_t>(std::max(1, param.state_publish_period_ms)) * 1000ULL),
         host_domain_("host"),
-        target_topic_(FindRequiredTopic("target_euler", &host_domain_)),
-        fire_topic_(FindRequiredTopic("fire_notify", &host_domain_)),
+        target_topic_(LibXR::Topic::CreateTopic<BevyHostGimbalTarget>(
+            "target_euler", &host_domain_, true)),
+        fire_topic_(LibXR::Topic::CreateTopic<BevyHostFireNotify>(
+            "fire_notify", &host_domain_, true)),
         launcher_domain_("bevy_launcher"),
         state_topic_(LibXR::Topic::CreateTopic<BevyRefereeTypes::BevyLauncherState>(
             "state", &launcher_domain_, true)),
@@ -180,17 +182,6 @@ class BevyGimbal
   }
 
   uint64_t NowUs() const { return clock_us_ ? clock_us_() : SteadyNowUs(); }
-
-  static LibXR::Topic FindRequiredTopic(const char* name, LibXR::Topic::Domain* domain)
-  {
-    auto handle = LibXR::Topic::Find(name, domain);
-    if (handle == nullptr)
-    {
-      XR_LOG_ERROR("BevyGimbal required topic not found: %s", name);
-      throw std::runtime_error("BevyGimbal required topic not found");
-    }
-    return LibXR::Topic(handle);
-  }
 
   static bool IsFinite(const BevyHostGimbalTarget& t)
   {
