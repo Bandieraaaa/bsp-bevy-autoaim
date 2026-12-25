@@ -1,6 +1,6 @@
 # bsp-bevy-autoaim（标准 LibXR / XRobot 自瞄考核工程模板）
 
-本仓库是一个**零私有依赖**的标准 **LibXR / XRobot 1.0.1** Linux 工程模板，通过 `xrobot` 拉取公开模块 [`Bandieraaaa/BevyBridge`](https://github.com/Bandieraaaa/BevyBridge) 对接 `bevy_robomaster_simulator` 仿真器。
+本仓库是一个**零私有依赖**的标准 **LibXR / XRobot** Linux 工程模板，通过 `xrobot` 拉取公开模块 [`Bandieraaaa/BevyBridge`](https://github.com/Bandieraaaa/BevyBridge) 对接 `bevy_robomaster_simulator` 仿真器。
 
 - 如果你想**不使用 LibXR / XRobot**、直接用 C++ 连接仿真器共享内存，请使用极简仓库 [`BandieraRosa/autoaim-demo`](https://github.com/BandieraRosa/autoaim-demo)。
 - 统一的自动评测脚本与 `S1–S6` 考题位于仿真器仓库 `bevy_robomaster_simulator/eval/` 下。
@@ -35,7 +35,7 @@ cmake --build --preset release
 
 ## 添加自己的模块
 
-1. 在你自己的 Git 仓库中用 `xrobot new-module MyAutoAim` 创建模块骨架，头文件顶部保留 `MODULE MANIFEST V2` 注释块，并在构造参数中声明需要的依赖（例如 `BevyBridge& bevy_bridge` 或 `LibXR::RamFS&`）。
+1. 在你自己的 Git 仓库中用 `xrobot new-module MyAutoAim` 创建模块骨架，头文件顶部保留模块清单注释块，并在构造参数中声明需要的依赖（例如 `BevyBridge& bevy_bridge` 或 `LibXR::RamFS&`）。
 2. 把你的模块索引加到 `Modules/sources.yaml`，然后执行：
    ```bash
    xrobot module add <owner>/<Repo>
@@ -53,7 +53,7 @@ cmake --build --preset release
 | `bevy/gimbal_quat` | 订阅 | `LibXR::Quaternion<float>` | 云台姿态四元数（x 前、y 左、z 上） |
 | `bevy/gimbal_gyro` | 订阅 | `Eigen::Matrix<float, 3, 1>` | 云台机体角速度（rad/s） |
 | `bevy/gimbal_accl` | 订阅 | `Eigen::Matrix<float, 3, 1>` | 机体坐标系重力加速度（m/s²） |
-| `bevy/imu` | 订阅 | `BevyBridge::ImuSample` | 打包的帧序号、纳秒时间戳、姿态、角速度和加速度 |
+| `bevy/imu` | 订阅 | `BevyBridge::ImuData` | 打包的帧序号、纳秒时间戳、姿态、角速度和加速度 |
 | `bevy/camera_frame` | 订阅 | `BevyBridge::CameraFramePtr`（`const CameraFrame*`） | `1440×1080` RGB8 彩色图 + 内参 + 纳秒时间戳（4 槽环形缓冲，保证在对应惯导之后发布） |
 | `bevy/referee` | 订阅 | `BevyBridge::RefereeState` | 弹速、热量、上限、冷却速率、能否开火、发弹数和默认目标信息 |
 | `bevy/gimbal_cmd` | 发布 | `BevyBridge::GimbalCommand` | 云台目标角、目标距离（`-1` 为无目标）、开火请求和可选角速度前馈 |
