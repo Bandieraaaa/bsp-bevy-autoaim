@@ -18,20 +18,7 @@ set(LIBXR_PRINT_ENABLE_POINTER ON CACHE BOOL "" FORCE)
 add_subdirectory(libxr)
 set_property(TARGET xr PROPERTY CXX_STANDARD 20)
 set_property(TARGET xr PROPERTY CXX_STANDARD_REQUIRED ON)
-target_include_directories(xr PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/BevyBridge)
 
-# Standard LibXR / XRobot BSP target.
 add_executable(${PROJECT_NAME} User/main.cpp)
 target_link_libraries(${PROJECT_NAME} PUBLIC xr)
 target_include_directories(${PROJECT_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/User)
-
-# Standalone direct-connection targets (zero LibXR / XRobot dependency).
-find_package(Threads REQUIRED)
-
-add_executable(student_demo examples/student_demo.cpp)
-target_include_directories(student_demo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/BevyBridge)
-target_link_libraries(student_demo PRIVATE Threads::Threads)
-
-add_executable(talos_ipc_test tests/talos_ipc_test.cpp)
-target_include_directories(talos_ipc_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/BevyBridge)
-target_link_libraries(talos_ipc_test PRIVATE Threads::Threads)

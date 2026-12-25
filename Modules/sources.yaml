@@ -1,3 +1,5 @@
 sources:
-  - url: https://xrobot.work/xrobot-modules/index.yaml
+  - url: https://raw.githubusercontent.com/Bandieraaaa/xrobot-modules/main/index.yaml
     priority: 0
+  - url: https://xrobot.work/xrobot-modules/index.yaml
+    priority: 1

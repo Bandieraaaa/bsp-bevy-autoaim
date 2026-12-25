@@ -1,3 +1,18 @@
-modules: []
+modules:
+  - module: Bandieraaaa/BevyBridge
+    id: bevy_bridge
+    args:
+      - param:
+          meta_path: "/tmp/talos_ipc_meta"
+          image_pool_path: "/tmp/talos_ipc_image_pool"
+          domain: "bevy"
+          quat_topic: "gimbal_quat"
+          gyro_topic: "gimbal_gyro"
+          accl_topic: "gimbal_accl"
+          imu_topic: "imu"
+          camera_topic: "camera_frame"
+          referee_topic: "referee"
+          cmd_topic: "gimbal_cmd"
+          referee_period_ms: 50
 settings:
   monitor_sleep_ms: 1000
