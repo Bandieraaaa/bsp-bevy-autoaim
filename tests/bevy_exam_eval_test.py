@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for Bevy W_aim geometry, projection, ballistics, and L0-L4 scorer."""
+"""Unit tests for Bevy ROS FLU geometry, projection, ballistics, and scorer."""
 import json
 import math
 from pathlib import Path
@@ -18,12 +18,12 @@ from geometry import (  # noqa: E402
     TruthTrace,
     armor_plates_world,
     barrel_direction_world,
-    bevy_vec_to_aim,
+    bevy_vec_to_flu,
     m_mul,
     project_world_to_native,
-    rot_x,
+    rot_y,
     rot_z,
-    yaw_pitch_from_dir_aim,
+    yaw_pitch_from_dir,
 )
 from score_run import (  # noqa: E402
     compute_rm2027_spread_sigma_m,
@@ -44,8 +44,8 @@ from run_exam import (  # noqa: E402
 def make_meta():
     hw, hh = 0.0675, 0.0625
     core_hw, core_hh = 0.0675, 0.028
-    tilt = math.radians(-15.0)
-    r_tilt = rot_x(tilt)
+    tilt = math.radians(15.0)
+    r_tilt = rot_y(tilt)
 
     def m_vec(m, v):
         return (
@@ -59,24 +59,25 @@ def make_meta():
 
     plates = []
     for name, trans, yaw in (
-        ("front", (0.0, -0.21, 0.0), 0.0),
-        ("right", (0.21, 0.0, 0.0), 0.5 * math.pi),
-        ("back", (0.0, 0.21, 0.0), math.pi),
-        ("left", (-0.21, 0.0, 0.0), -0.5 * math.pi),
+        ("front", (-0.21, 0.0, 0.0), 0.0),
+        ("right", (0.0, -0.21, 0.0), 0.5 * math.pi),
+        ("back", (0.21, 0.0, 0.0), math.pi),
+        ("left", (0.0, 0.21, 0.0), -0.5 * math.pi),
     ):
         r = m_mul(rot_z(yaw), r_tilt)
+        # Facing outside normal (-X) from viewer: right = -Y, up = +Z.
         corners = [
-            v_add(trans, m_vec(r, (-hw, 0.0, hh))),
-            v_add(trans, m_vec(r, (-hw, 0.0, -hh))),
-            v_add(trans, m_vec(r, (hw, 0.0, -hh))),
-            v_add(trans, m_vec(r, (hw, 0.0, hh))),
+            v_add(trans, m_vec(r, (0.0, hw, hh))),
+            v_add(trans, m_vec(r, (0.0, hw, -hh))),
+            v_add(trans, m_vec(r, (0.0, -hw, -hh))),
+            v_add(trans, m_vec(r, (0.0, -hw, hh))),
         ]
         plates.append(
             {
                 "name": name,
                 "center": list(trans),
-                "normal": list(m_vec(r, (0.0, -1.0, 0.0))),
-                "u_axis": list(m_vec(r, (1.0, 0.0, 0.0))),
+                "normal": list(m_vec(r, (-1.0, 0.0, 0.0))),
+                "u_axis": list(m_vec(r, (0.0, -1.0, 0.0))),
                 "v_axis": list(m_vec(r, (0.0, 0.0, 1.0))),
                 "corners": [list(c) for c in corners],
             }
@@ -84,7 +85,7 @@ def make_meta():
 
     return TruthMeta(
         {
-            "coordinate_frame": "W_aim_right_forward_up",
+            "coordinate_frame": "ros_flu_forward_left_up",
             "camera": {
                 "width": 1440,
                 "height": 1080,
@@ -107,43 +108,46 @@ def make_meta():
 
 
 class BevyExamEvalTest(unittest.TestCase):
-    def test_bevy_vec_to_aim_basis(self):
-        self.assertEqual(bevy_vec_to_aim((1.0, 0.0, 0.0)), (1.0, 0.0, 0.0))
-        self.assertEqual(bevy_vec_to_aim((0.0, 1.0, 0.0)), (0.0, 0.0, 1.0))
-        self.assertEqual(bevy_vec_to_aim((0.0, 0.0, -1.0)), (0.0, 1.0, 0.0))
+    def test_bevy_vec_to_flu_basis(self):
+        # Bevy (X right, Y up, -Z forward) -> ROS FLU (X forward, Y left, Z up)
+        self.assertEqual(bevy_vec_to_flu((1.0, 0.0, 0.0)), (0.0, -1.0, 0.0))
+        self.assertEqual(bevy_vec_to_flu((0.0, 1.0, 0.0)), (0.0, 0.0, 1.0))
+        self.assertEqual(bevy_vec_to_flu((0.0, 0.0, -1.0)), (1.0, 0.0, 0.0))
 
     def test_projection_and_yaw_pitch_signs(self):
         meta = make_meta()
         cam_pos = (0.0, 0.0, 0.5)
         id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
-        uv_c = project_world_to_native((0.0, 4.0, 0.5), cam_pos, id_rot, meta.camera)
-        uv_r = project_world_to_native((0.2, 4.0, 0.5), cam_pos, id_rot, meta.camera)
-        uv_u = project_world_to_native((0.0, 4.0, 0.7), cam_pos, id_rot, meta.camera)
+        uv_c = project_world_to_native((4.0, 0.0, 0.5), cam_pos, id_rot, meta.camera)
+        uv_l = project_world_to_native((4.0, 0.2, 0.5), cam_pos, id_rot, meta.camera)
+        uv_r = project_world_to_native((4.0, -0.2, 0.5), cam_pos, id_rot, meta.camera)
+        uv_u = project_world_to_native((4.0, 0.0, 0.7), cam_pos, id_rot, meta.camera)
         self.assertAlmostEqual(uv_c[0], 720.0, places=6)
         self.assertAlmostEqual(uv_c[1], 540.0, places=6)
+        self.assertLess(uv_l[0], uv_c[0])
         self.assertGreater(uv_r[0], uv_c[0])
         self.assertLess(uv_u[1], uv_c[1])
 
         yaw_l = 0.25
-        sample = TruthSample(0, cam_pos, rot_z(yaw_l), (0.0, 3.0, 0.5), id_rot, (0.0, 0.0, 0.0), 0.0)
+        sample = TruthSample(0, cam_pos, rot_z(yaw_l), (3.0, 0.0, 0.5), id_rot, (0.0, 0.0, 0.0), 0.0)
         d = barrel_direction_world(sample)
-        y, e = yaw_pitch_from_dir_aim(d)
+        y, e = yaw_pitch_from_dir(d)
         self.assertAlmostEqual(y, yaw_l, places=6)
         self.assertAlmostEqual(e, 0.0, places=6)
 
         elev_u = 0.15
-        sample_p = TruthSample(0, cam_pos, rot_x(elev_u), (0.0, 3.0, 0.5), id_rot, (0.0, 0.0, 0.0), 0.0)
+        sample_p = TruthSample(0, cam_pos, rot_y(-elev_u), (3.0, 0.0, 0.5), id_rot, (0.0, 0.0, 0.0), 0.0)
         d2 = barrel_direction_world(sample_p)
-        y2, e2 = yaw_pitch_from_dir_aim(d2)
+        y2, e2 = yaw_pitch_from_dir(d2)
         self.assertAlmostEqual(y2, 0.0, places=6)
         self.assertAlmostEqual(e2, elev_u, places=6)
 
     def test_rk4_hits_static_and_spinning_plates(self):
         meta = make_meta()
         cam_pos = (0.0, 0.0, 0.5)
-        veh_pos = (0.0, 3.5, 0.5)
+        veh_pos = (3.5, 0.0, 0.5)
         ideal_elev, ideal_tof = solve_ideal_elevation(22.0, 3.5 - 0.21, 0.0, drag_k=DRAG_K)
-        cam_rot = rot_x(ideal_elev)
+        cam_rot = rot_y(-ideal_elev)
         id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         trace_static = TruthTrace(
             [
@@ -172,11 +176,11 @@ class BevyExamEvalTest(unittest.TestCase):
     def test_scorers_l0_l4(self):
         meta = make_meta()
         cam_pos = (0.0, 0.0, 0.5)
-        veh_pos = (0.0, 3.0, 0.5)
+        veh_pos = (3.0, 0.0, 0.5)
         id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         ideal_elev, _ = solve_ideal_elevation(22.0, 3.0 - 0.21, 0.0, drag_k=DRAG_K)
-        sample = TruthSample(0, cam_pos, rot_x(ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0)
-        trace = TruthTrace([sample, TruthSample(1_000_000, cam_pos, rot_x(ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0)])
+        sample = TruthSample(0, cam_pos, rot_y(-ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0)
+        trace = TruthTrace([sample, TruthSample(1_000_000, cam_pos, rot_y(-ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0)])
 
         front = next(p for p in armor_plates_world(sample, meta) if p["name"] == "front")
         pts2d = [list(project_world_to_native(c, sample.cam_pos, sample.cam_rot, meta.camera)) for c in front["corners"]]
@@ -186,6 +190,7 @@ class BevyExamEvalTest(unittest.TestCase):
         self.assertAlmostEqual(l1["number_accuracy"], 1.0)
         self.assertAlmostEqual(l1["corner_rmse_px"], 0.0, places=6)
 
+        # Legacy QDU state log is still expressed in RFU (x right, y forward, z up).
         l2 = score_l2(
             trace,
             meta,
@@ -196,6 +201,7 @@ class BevyExamEvalTest(unittest.TestCase):
                 "axis": [0.0, 0.0, 1.0],
             }],
         )
+        self.assertEqual(l2["eval_mode"], "legacy_state")
         self.assertAlmostEqual(l2["track_continuity"], 1.0)
         self.assertLess(l2["horizons"]["0ms"]["rmse_m"], 1e-4)
 
@@ -211,14 +217,14 @@ class BevyExamEvalTest(unittest.TestCase):
     def test_rm2027_panel_vs_core_and_panel_coords(self):
         meta = make_meta()
         cam_pos = (0.0, 0.0, 0.5)
-        veh_pos = (0.0, 3.0, 0.5)
+        veh_pos = (3.0, 0.0, 0.5)
         id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         horiz = 3.0 - 0.21
-        # Target v = +0.045 m on 15-deg tilted plate -> dz = 0.045 * cos(15), dy = 0.045 * sin(15).
+        # Target v = +0.045 m on 15-deg tilted plate -> dz = 0.045 * cos(15), dx = +0.045 * sin(15).
         target_z = 0.045 * math.cos(math.radians(15.0))
-        target_y = horiz + 0.045 * math.sin(math.radians(15.0))
-        ideal_elev, _ = solve_ideal_elevation(22.0, target_y, target_z, drag_k=DRAG_K)
-        cam_rot = rot_x(ideal_elev)
+        target_x = horiz + 0.045 * math.sin(math.radians(15.0))
+        ideal_elev, _ = solve_ideal_elevation(22.0, target_x, target_z, drag_k=DRAG_K)
+        cam_rot = rot_y(-ideal_elev)
         trace = TruthTrace(
             [
                 TruthSample(0, cam_pos, cam_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
@@ -234,14 +240,14 @@ class BevyExamEvalTest(unittest.TestCase):
     def test_rm2027_low_normal_velocity_rejected(self):
         meta = make_meta()
         cam_pos = (0.0, 0.0, 0.5)
-        veh_pos = (0.0, 3.0, 0.5)
+        veh_pos = (3.0, 0.0, 0.5)
         id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         # 1) Slow head-on shot (10 m/s < 12 m/s)
         elev_slow, _ = solve_ideal_elevation(10.0, 3.0 - 0.21, 0.0, drag_k=DRAG_K)
         trace_slow = TruthTrace(
             [
-                TruthSample(0, cam_pos, rot_x(elev_slow), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
-                TruthSample(1_000_000, cam_pos, rot_x(elev_slow), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(0, cam_pos, rot_y(-elev_slow), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(1_000_000, cam_pos, rot_y(-elev_slow), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
             ]
         )
         res_slow = judge_shot(trace_slow, meta, 0, 10.0, drag_k=DRAG_K)
@@ -251,12 +257,12 @@ class BevyExamEvalTest(unittest.TestCase):
 
         # 2) Fast 22 m/s shot striking a front plate yawed 65 deg (v_n < 12 m/s)
         yaw_rot = rot_z(math.radians(65.0))
-        front_c = (0.21 * math.sin(math.radians(65.0)), -0.21 * math.cos(math.radians(65.0)), 0.0)
+        front_c = (-0.21 * math.cos(math.radians(65.0)), -0.21 * math.sin(math.radians(65.0)), 0.0)
         tgt_pos = (veh_pos[0] + front_c[0], veh_pos[1] + front_c[1], veh_pos[2])
         horiz = math.hypot(tgt_pos[0], tgt_pos[1])
         elev_ob, _ = solve_ideal_elevation(22.0, horiz, 0.0, drag_k=DRAG_K)
-        aim_yaw = math.atan2(-tgt_pos[0], tgt_pos[1])
-        cam_rot_ob = m_mul(rot_z(aim_yaw), rot_x(elev_ob))
+        aim_yaw = math.atan2(tgt_pos[1], tgt_pos[0])
+        cam_rot_ob = m_mul(rot_z(aim_yaw), rot_y(-elev_ob))
         trace_ob = TruthTrace(
             [
                 TruthSample(0, cam_pos, cam_rot_ob, veh_pos, yaw_rot, (0.0, 0.0, 0.0), 0.0),
@@ -275,13 +281,13 @@ class BevyExamEvalTest(unittest.TestCase):
     def test_rm2027_cooldown_and_spread_sigma(self):
         meta = make_meta()
         cam_pos = (0.0, 0.0, 0.5)
-        veh_pos = (0.0, 3.0, 0.5)
+        veh_pos = (3.0, 0.0, 0.5)
         id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         ideal_elev, _ = solve_ideal_elevation(22.0, 3.0 - 0.21, 0.0, drag_k=DRAG_K)
         trace = TruthTrace(
             [
-                TruthSample(0, cam_pos, rot_x(ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
-                TruthSample(1_000_000, cam_pos, rot_x(ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(0, cam_pos, rot_y(-ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(1_000_000, cam_pos, rot_y(-ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
             ]
         )
         shots = [
@@ -303,16 +309,16 @@ class BevyExamEvalTest(unittest.TestCase):
     def test_paradigm_a_authoritative_bevy_events(self):
         meta = make_meta()
         cam_pos = (0.0, 0.0, 0.5)
-        veh_pos = (0.0, 3.0, 0.5)
+        veh_pos = (3.0, 0.0, 0.5)
         id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         ideal_elev, _ = solve_ideal_elevation(22.0, 3.0 - 0.21, 0.0, drag_k=DRAG_K)
         trace = TruthTrace(
             [
-                TruthSample(0, cam_pos, rot_x(ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
-                TruthSample(1_000_000, cam_pos, rot_x(ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(0, cam_pos, rot_y(-ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
+                TruthSample(1_000_000, cam_pos, rot_y(-ideal_elev), veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0),
             ]
         )
-        muzzle_dir = [0.0, math.cos(ideal_elev), math.sin(ideal_elev)]
+        muzzle_dir = [math.cos(ideal_elev), 0.0, math.sin(ideal_elev)]
         bevy_events = {
             "launch": [
                 {"t": "launch", "shot_id": 1, "fire_us": 0, "v": 22.0, "muzzle_pos": list(cam_pos), "muzzle_dir": muzzle_dir},
@@ -358,7 +364,7 @@ class BevyExamEvalTest(unittest.TestCase):
 
         meta = make_meta()
         cam_pos = (0.0, 0.0, 0.5)
-        veh_pos = (0.0, 3.0, 0.5)
+        veh_pos = (3.0, 0.0, 0.5)
         id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         sample = TruthSample(0, cam_pos, id_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0)
         trace = TruthTrace([sample, TruthSample(1_000_000, cam_pos, id_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0)])
@@ -383,14 +389,14 @@ class BevyExamEvalTest(unittest.TestCase):
     def test_l2_direct_pred_rfu_and_flu_and_coverage(self):
         meta = make_meta()
         cam_pos = (0.0, 0.0, 0.5)
-        veh_pos = (0.0, 3.0, 0.5)
+        veh_pos = (3.0, 0.0, 0.5)
         id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         samples = [
             TruthSample(t_us, cam_pos, id_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0)
             for t_us in (0, 100_000, 200_000, 300_000, 500_000)
         ]
         trace = TruthTrace(samples)
-        # Front plate center relative to camera: RFU = (0.0, 2.79, 0.0); FLU = (2.79, 0.0, 0.0).
+        # Front plate center relative to camera: FLU = (2.79, 0.0, 0.0); RFU = (0.0, 2.79, 0.0).
         trk_events = [
             {
                 "sim_us": 0,
@@ -405,7 +411,7 @@ class BevyExamEvalTest(unittest.TestCase):
             {
                 "sim_us": 100_000,
                 "trk": True,
-                "frame": "cam_flu",
+                # Omit "frame" to verify default is now camera-origin ROS FLU.
                 "pred": {
                     "0": [2.79, 0.0, 0.0],
                     "100": [2.79, 0.0, 0.0],
@@ -459,7 +465,7 @@ class BevyExamEvalTest(unittest.TestCase):
     def test_score_run_cli_without_student_logs(self):
         meta = make_meta()
         meta_dict = {
-            "coordinate_frame": "W_aim_right_forward_up",
+            "coordinate_frame": "ros_flu_forward_left_up",
             "scenario_id": "s_test",
             "mode": "static",
             "camera": {
@@ -491,9 +497,9 @@ class BevyExamEvalTest(unittest.TestCase):
             ],
         }
         ideal_elev, _ = solve_ideal_elevation(22.0, 3.0 - 0.21, 0.0, drag_k=DRAG_K)
-        cam_rot = rot_x(ideal_elev)
+        cam_rot = rot_y(-ideal_elev)
         id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
-        muzzle_dir = [0.0, math.cos(ideal_elev), math.sin(ideal_elev)]
+        muzzle_dir = [math.cos(ideal_elev), 0.0, math.sin(ideal_elev)]
         header = (
             "sim_us\tcam_x\tcam_y\tcam_z\t"
             + "\t".join(f"cam_r{i}" for i in range(9))
@@ -505,7 +511,7 @@ class BevyExamEvalTest(unittest.TestCase):
             vals = (
                 [t_us, 0.0, 0.0, 0.5]
                 + list(cam_rot)
-                + [0.0, 3.0, 0.5]
+                + [3.0, 0.0, 0.5]
                 + list(id_rot)
                 + [0.0, 0.0, 0.0, 0.0]
             )

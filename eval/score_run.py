@@ -15,7 +15,9 @@ from geometry import (  # noqa: E402
     TruthMeta,
     TruthTrace,
     armor_plates_world,
+    flu_to_rfu,
     plate_of_target_aim,
+    rfu_to_flu,
     v_norm,
     v_sub,
     visible_armor_plates,
@@ -89,8 +91,8 @@ def _is_finite_num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
-def _parse_pred_points(raw, frame="cam_rfu"):
-    """Parse either [x,y,z] or [[x,y,z], ...] into camera-origin RFU (X right, Y forward, Z up)."""
+def _parse_pred_points(raw, frame="cam_flu", target_is_flu=True):
+    """Parse [x,y,z] or [[x,y,z], ...] and align to the ground-truth camera-origin frame."""
     if not isinstance(raw, (list, tuple)) or not raw:
         return []
     if len(raw) == 3 and all(_is_finite_num(v) for v in raw):
@@ -98,18 +100,19 @@ def _parse_pred_points(raw, frame="cam_rfu"):
     else:
         raw_list = raw
     pts = []
-    use_flu = frame in ("cam_flu", "ros_flu", "flu")
+    src_is_rfu = frame in ("cam_rfu", "rfu", "w_aim")
     for item in raw_list:
         if not isinstance(item, (list, tuple)) or len(item) != 3:
             continue
         if not all(_is_finite_num(v) for v in item):
             continue
-        x, y, z = float(item[0]), float(item[1]), float(item[2])
-        if use_flu:
-            # ROS FLU (X forward, Y left, Z up) -> QDU RFU (X right, Y forward, Z up)
-            pts.append((-y, x, z))
+        p = (float(item[0]), float(item[1]), float(item[2]))
+        if target_is_flu and src_is_rfu:
+            pts.append(rfu_to_flu(p))
+        elif (not target_is_flu) and (not src_is_rfu):
+            pts.append(flu_to_rfu(p))
         else:
-            pts.append((x, y, z))
+            pts.append(p)
     return pts
 
 
@@ -476,13 +479,14 @@ def score_l2(trace, meta, trk_events, expected_frames=None):
         pred_map = ev.get("pred")
         if isinstance(pred_map, dict):
             saw_direct = True
-            frame = str(ev.get("frame", "cam_rfu")).strip().lower()
+            default_frame = "cam_flu" if meta.is_flu else "cam_rfu"
+            frame = str(ev.get("frame", default_frame)).strip().lower()
             for h_ms in HORIZONS_MS:
                 fut_us = sim_us + h_ms * 1000
                 if fut_us > trace.max_us:
                     continue
                 raw = pred_map.get(str(h_ms), pred_map.get(h_ms))
-                cands = _parse_pred_points(raw, frame)
+                cands = _parse_pred_points(raw, frame, target_is_flu=meta.is_flu)
                 if not cands:
                     continue
                 sample_fut = trace.at(fut_us)
@@ -519,6 +523,8 @@ def score_l2(trace, meta, trk_events, expected_frames=None):
                 for p in armor_plates_world(sample_fut, meta)
             ]
             pred_plates = [plate_of_target_aim(ev, idx, dt_s) for idx in range(armors_num)]
+            if meta.is_flu:
+                pred_plates = [rfu_to_flu(p) for p in pred_plates]
             if armors_num == 1:
                 chosen_pred = pred_plates[0]
             else:

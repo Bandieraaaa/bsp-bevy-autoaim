@@ -16,7 +16,7 @@ from geometry import (
     world_to_aim_point,
     world_to_aim_vec,
     wrap_rad,
-    yaw_pitch_from_dir_aim,
+    yaw_pitch_from_dir,
 )
 
 GRAVITY = 9.81
@@ -144,7 +144,11 @@ def judge_shot(
     core_hh = meta.core_half_height_m
     min_vn = meta.min_impact_normal_speed_mps
     launch = trace.at(fire_time_us)
-    dir_w = v_unit(tuple(muzzle_dir)) if muzzle_dir is not None else barrel_direction_world(launch)
+    dir_w = (
+        v_unit(tuple(muzzle_dir))
+        if muzzle_dir is not None
+        else barrel_direction_world(launch, is_flu=meta.is_flu)
+    )
     p0 = tuple(muzzle_pos) if muzzle_pos is not None else launch.cam_pos
     v0 = v_scale(dir_w, bullet_speed)
     state = (p0[0], p0[1], p0[2], v0[0], v0[1], v0[2])
@@ -209,7 +213,7 @@ def judge_shot(
             prev_signed[plate["name"]] = signed
 
         if best_contact is not None:
-            _attach_launch_error(best_contact, launch, dir_w, bullet_speed, drag_k)
+            _attach_launch_error(best_contact, launch, dir_w, bullet_speed, drag_k, is_flu=meta.is_flu)
             return best_contact
 
         miss = _facing_plate_miss(pos, vel, sample, meta, launch.cam_pos)
@@ -256,13 +260,13 @@ def judge_shot(
         "miss_vert_m": closest_miss["v"],
         "target_center_w": closest_miss["plate_center"],
     }
-    _attach_launch_error(result, launch, dir_w, bullet_speed, drag_k)
+    _attach_launch_error(result, launch, dir_w, bullet_speed, drag_k, is_flu=meta.is_flu)
     return result
 
 
-def _attach_launch_error(result, launch, dir_w, bullet_speed, drag_k):
+def _attach_launch_error(result, launch, dir_w, bullet_speed, drag_k, is_flu=True):
     dir_aim = world_to_aim_vec(dir_w)
-    act_yaw, act_elev = yaw_pitch_from_dir_aim(dir_aim)
+    act_yaw, act_elev = yaw_pitch_from_dir(dir_aim, is_flu=is_flu)
     tgt_aim = world_to_aim_point(result["target_center_w"], launch.cam_pos)
     horiz = math.hypot(tgt_aim[0], tgt_aim[1])
     ideal = solve_ideal_elevation(bullet_speed, horiz, tgt_aim[2], drag_k=drag_k)
@@ -270,7 +274,7 @@ def _attach_launch_error(result, launch, dir_w, bullet_speed, drag_k):
         result["muzzle_yaw_err_deg"] = None
         result["muzzle_pitch_err_deg"] = None
         return
-    ideal_yaw = math.atan2(-tgt_aim[0], tgt_aim[1])
+    ideal_yaw = math.atan2(tgt_aim[1], tgt_aim[0]) if is_flu else math.atan2(-tgt_aim[0], tgt_aim[1])
     ideal_elev = ideal[0]
     result["muzzle_yaw_err_deg"] = math.degrees(wrap_rad(act_yaw - ideal_yaw))
     result["muzzle_pitch_err_deg"] = math.degrees(act_elev - ideal_elev)

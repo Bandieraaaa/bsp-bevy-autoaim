@@ -1,7 +1,7 @@
-"""Canonical W_aim geometry, frame interpolation, and armor projection for Bevy exam runs.
+"""Canonical ROS FLU geometry, frame interpolation, and armor projection for Bevy exam runs.
 
-W_aim frame (right-handed, Z-up): +X right, +Y forward, +Z up.
-Matches ArmorTracker/Aimer body world frame and M_BEVY_TO_AIM = Rx(+90 deg).
+Canonical frame (right-handed, Z-up): +X forward, +Y left, +Z up (matches talos-ipc shared memory).
+Also supports legacy W_aim_right_forward_up (+X right, +Y forward, +Z up) metadata.
 Pure Python standard library only.
 """
 from bisect import bisect_right
@@ -80,6 +80,11 @@ def rot_x(angle):
     return (1.0, 0.0, 0.0, 0.0, c, -s, 0.0, s, c)
 
 
+def rot_y(angle):
+    c, s = math.cos(angle), math.sin(angle)
+    return (c, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, c)
+
+
 def rot_z(angle):
     c, s = math.cos(angle), math.sin(angle)
     return (c, -s, 0.0, s, c, 0.0, 0.0, 0.0, 1.0)
@@ -132,14 +137,30 @@ def quat_slerp(q0, q1, alpha):
     return tuple(s0 * q0[i] + s1 * q1[i] for i in range(4))
 
 
+def bevy_vec_to_flu(v):
+    """Map Bevy world (X right, Y up, -Z forward) to ROS FLU (X forward, Y left, Z up)."""
+    return (-v[2], -v[0], v[1])
+
+
+def rfu_to_flu(v):
+    """Map QDU RFU (X right, Y forward, Z up) to ROS FLU (X forward, Y left, Z up)."""
+    return (v[1], -v[0], v[2])
+
+
+def flu_to_rfu(v):
+    """Map ROS FLU (X forward, Y left, Z up) to QDU RFU (X right, Y forward, Z up)."""
+    return (-v[1], v[0], v[2])
+
+
 def bevy_vec_to_aim(v):
-    """Map Bevy world (X right, Y up, -Z forward) to W_aim (X right, Y forward, Z up)."""
+    """Map Bevy world (X right, Y up, -Z forward) to legacy W_aim (X right, Y forward, Z up)."""
     return (v[0], -v[2], v[1])
 
 
 class TruthMeta:
     def __init__(self, data):
-        self.coordinate_frame = data.get("coordinate_frame", "W_aim_right_forward_up")
+        self.coordinate_frame = data.get("coordinate_frame", "ros_flu_forward_left_up")
+        self.is_flu = not str(self.coordinate_frame).startswith("W_aim")
         self.camera = data["camera"]
         self.target_color = int(data.get("target_color", 1))
         self.target_number = int(data.get("target_number", 2))
@@ -265,17 +286,23 @@ def armor_plates_world(sample, meta):
     return plates
 
 
-def project_world_to_native(point_w, cam_pos, cam_rot, camera):
-    """Project a W_aim point into native pixels.
+def project_world_to_native(point_w, cam_pos, cam_rot, camera, is_flu=True):
+    """Project a world point into native pixels.
 
-    In W_aim camera body frame (+X right, +Y forward, +Z up), OpticalToBody^T maps:
+    In ROS FLU camera body frame (+X forward, +Y left, +Z up):
+    x_opt = -p_body.y, y_opt = -p_body.z, z_opt = p_body.x.
+    In legacy W_aim camera body frame (+X right, +Y forward, +Z up):
     x_opt = p_body.x, y_opt = -p_body.z, z_opt = p_body.y.
     """
     p_body = m_t_mul_v(cam_rot, v_sub(point_w, cam_pos))
-    z_opt = p_body[1]
+    if is_flu:
+        z_opt = p_body[0]
+        x_opt = -p_body[1]
+    else:
+        z_opt = p_body[1]
+        x_opt = p_body[0]
     if z_opt <= 0.1:
         return None
-    x_opt = p_body[0]
     y_opt = -p_body[2]
     u = camera["fx"] * x_opt / z_opt + camera["cx"]
     v = camera["fy"] * y_opt / z_opt + camera["cy"]
@@ -297,7 +324,7 @@ def visible_armor_plates(sample, meta, max_view_deg=70.0):
         pts2d = []
         in_frame = True
         for corner in plate["corners"]:
-            uv = project_world_to_native(corner, sample.cam_pos, sample.cam_rot, cam)
+            uv = project_world_to_native(corner, sample.cam_pos, sample.cam_rot, cam, is_flu=meta.is_flu)
             if uv is None or uv[0] < 0.0 or uv[0] >= width or uv[1] < 0.0 or uv[1] >= height:
                 in_frame = False
                 break
@@ -316,13 +343,15 @@ def visible_armor_plates(sample, meta, max_view_deg=70.0):
     return out
 
 
-def barrel_direction_world(sample):
-    """Barrel forward axis (+Y in W_aim camera body frame, column 1 of cam_rot)."""
+def barrel_direction_world(sample, is_flu=True):
+    """Barrel forward axis (+X in FLU = column 0, +Y in legacy W_aim = column 1)."""
+    if is_flu:
+        return v_unit((sample.cam_rot[0], sample.cam_rot[3], sample.cam_rot[6]))
     return v_unit((sample.cam_rot[1], sample.cam_rot[4], sample.cam_rot[7]))
 
 
 def world_to_aim_point(point_w, origin_cam_pos):
-    """W_aim coordinates shifted to camera origin (rotation is identity)."""
+    """World coordinates shifted to camera origin (rotation is identity)."""
     return v_sub(point_w, origin_cam_pos)
 
 
@@ -330,11 +359,19 @@ def world_to_aim_vec(vec_w):
     return vec_w
 
 
-def yaw_pitch_from_dir_aim(dir_aim):
-    """Convert unit vector in W_aim (x right, y forward, z up) to (yaw_rad, elevation_rad)."""
-    yaw = math.atan2(-dir_aim[0], dir_aim[1])
-    elev = math.atan2(dir_aim[2], math.hypot(dir_aim[0], dir_aim[1]))
+def yaw_pitch_from_dir(dir_w, is_flu=True):
+    """Convert unit vector to (yaw_rad, elevation_rad) with left/CCW yaw and nose-up elevation positive."""
+    if is_flu:
+        yaw = math.atan2(dir_w[1], dir_w[0])
+    else:
+        yaw = math.atan2(-dir_w[0], dir_w[1])
+    elev = math.atan2(dir_w[2], math.hypot(dir_w[0], dir_w[1]))
     return yaw, elev
+
+
+def yaw_pitch_from_dir_aim(dir_aim):
+    """Convert unit vector in legacy W_aim (x right, y forward, z up) to (yaw_rad, elevation_rad)."""
+    return yaw_pitch_from_dir(dir_aim, is_flu=False)
 
 
 def wrap_rad(angle):
