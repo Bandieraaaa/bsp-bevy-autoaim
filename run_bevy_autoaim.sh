@@ -4,14 +4,21 @@ set -euo pipefail
 BEVY_DIR="/home/bandiera/Desktop/autoaim_ws/bevy_robomaster_simulator"
 BRIDGE_DIR="/home/bandiera/Desktop/autoaim_ws/bsp-bevy-autoaim"
 BEVY_BIN="${BEVY_DIR}/target/release/daedalus"
-BRIDGE_BIN="${1:-${BRIDGE_DIR}/build/student_demo}"
+
+if [[ -n "${1:-}" ]]; then
+  BRIDGE_BIN="$1"
+elif [[ -x "${BRIDGE_DIR}/build/release/student_demo" ]]; then
+  BRIDGE_BIN="${BRIDGE_DIR}/build/release/student_demo"
+else
+  BRIDGE_BIN="${BRIDGE_DIR}/build/student_demo"
+fi
 
 if [[ ! -x "${BEVY_BIN}" ]]; then
   echo "Missing ${BEVY_BIN}; run cargo build --release in ${BEVY_DIR} first." >&2
   exit 1
 fi
 if [[ ! -x "${BRIDGE_BIN}" ]]; then
-  echo "Missing ${BRIDGE_BIN}; build ${BRIDGE_DIR} first." >&2
+  echo "Missing ${BRIDGE_BIN}; build ${BRIDGE_DIR} (cmake --preset release && cmake --build --preset release) first." >&2
   exit 1
 fi
 

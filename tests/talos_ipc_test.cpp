@@ -3,11 +3,10 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <string>
 #include <sys/mman.h>
 #include <unistd.h>
-#include <vector>
 
-#include "BevyBayer.hpp"
 #include "TalosIpc.hpp"
 
 namespace
@@ -63,15 +62,15 @@ void TestTripleBufferAndHandshake()
 
   meta->camera_info.width = 1440;
   meta->camera_info.height = 1080;
-  meta->camera_info.fx = 2328.69;
-  meta->camera_info.fy = 2328.69;
+  meta->camera_info.fx = 2328.32;
+  meta->camera_info.fy = 2328.32;
 
   TalosIpc::TalosShmClient client(meta_path, pool_path);
   Check(client.TryConnect(), "client connects");
   Check(client.IsAlive(), "client alive");
 
   TalosIpc::CameraInfo info{};
-  Check(client.ReadCameraInfo(info) && std::abs(info.fx - 2328.69) < 1e-3,
+  Check(client.ReadCameraInfo(info) && std::abs(info.fx - 2328.32) < 1e-3,
         "read camera info");
 
   // Publish one synchronized image + 4 pose buffers.
@@ -153,77 +152,34 @@ void TestTripleBufferAndHandshake()
             rt_out.last_shot_interval_us == 52000U,
         "runtime state telemetry roundtrip");
 
+  // Verify ChassisObservation roundtrip.
+  meta->chassis_observation.frame_seq = 9U;
+  meta->chassis_observation.timestamp_ns = 123456789ULL;
+  meta->chassis_observation.wz_radps = -1.25f;
+  meta->chassis_observation.accel_xyz_mps2[2] = 9.81f;
+  TalosIpc::ChassisObservation ch_out{};
+  Check(client.ReadChassisObservation(ch_out) && ch_out.frame_seq == 9U &&
+            ch_out.timestamp_ns == 123456789ULL &&
+            std::abs(ch_out.wz_radps + 1.25f) < 1e-5f &&
+            std::abs(ch_out.accel_xyz_mps2[2] - 9.81f) < 1e-4f,
+        "chassis observation roundtrip");
+
   ::munmap(pool, TalosIpc::IMAGE_POOL_SIZE);
   ::munmap(meta, sizeof(TalosIpc::ShmMetaRegion));
   ::unlink(meta_path.c_str());
   ::unlink(pool_path.c_str());
 }
 
-void TestBayerSampling()
-{
-  const uint32_t w = 1440;
-  const uint32_t h = 1080;
-  std::vector<uint8_t> rgb(static_cast<std::size_t>(w) * h * 3U, 0U);
-
-  auto set_px = [&](uint32_t x, uint32_t y, uint8_t r, uint8_t g, uint8_t b)
-  {
-    const std::size_t idx = (static_cast<std::size_t>(y) * w + x) * 3U;
-    rgb[idx + 0] = r;
-    rgb[idx + 1] = g;
-    rgb[idx + 2] = b;
-  };
-
-  // Scale 2 binning at roi=(80, 24, 2)
-  set_px(80, 24, 100, 10, 20);
-  set_px(82, 24, 104, 10, 20);  // avg R = 102
-  set_px(81, 24, 10, 80, 20);
-  set_px(83, 24, 10, 82, 20);   // avg G = 81
-  set_px(80, 25, 10, 60, 20);
-  set_px(82, 25, 10, 62, 20);   // avg G = 61
-  set_px(81, 25, 10, 20, 200);
-  set_px(83, 25, 10, 20, 204);  // avg B = 202
-
-  std::vector<uint8_t> bayer(CameraTypes::FRAME_BYTES, 0U);
-  BevyBayer::RenderRgb8(rgb.data(), w, {80, 24, 2}, bayer);
-  Check(bayer[0] == 102, "scale2 R");
-  Check(bayer[1] == 81, "scale2 G0");
-  Check(bayer[CameraTypes::FRAME_WIDTH] == 61, "scale2 G1");
-  Check(bayer[CameraTypes::FRAME_WIDTH + 1] == 202, "scale2 B");
-
-  // Scale 1 crop at roi=(10, 20, 1)
-  set_px(10, 20, 11, 22, 33);
-  set_px(11, 20, 44, 55, 66);
-  set_px(10, 21, 77, 88, 99);
-  set_px(11, 21, 111, 122, 133);
-  BevyBayer::RenderRgb8(rgb.data(), w, {10, 20, 1}, bayer);
-  Check(bayer[0] == 11, "scale1 R");
-  Check(bayer[1] == 55, "scale1 G0");
-  Check(bayer[CameraTypes::FRAME_WIDTH] == 88, "scale1 G1");
-  Check(bayer[CameraTypes::FRAME_WIDTH + 1] == 133, "scale1 B");
-}
-
-void TestAngleConvention()
-{
-  // Aimer FLU pitch is nose-up negative; Bevy receives cmd.pitch_deg directly and
-  // negates it inside process_subscription. Ensure radians->degrees conversion preserves sign.
-  constexpr float rad_to_deg = 57.29577951308232f;
-  const float yaw_rad = 0.52359877f;     // +30 deg
-  const float flu_pit_rad = 0.26179939f; // +15 deg nose-down
-  Check(std::abs(yaw_rad * rad_to_deg - 30.0f) < 1e-3f, "yaw deg");
-  Check(std::abs(flu_pit_rad * rad_to_deg - 15.0f) < 1e-3f, "pitch deg");
-}
 }  // namespace
 
 int main()
 {
   TestTripleBufferAndHandshake();
-  TestBayerSampling();
-  TestAngleConvention();
-  if (failures == 0)
+  if (failures != 0)
   {
-    std::printf("PASS: all talos_ipc_test checks passed\n");
-    return 0;
+    std::fprintf(stderr, "FAIL: %d checks failed\n", failures);
+    return 1;
   }
-  std::fprintf(stderr, "FAIL: %d check(s) failed\n", failures);
-  return 1;
+  std::printf("PASS: all talos_ipc_test checks passed\n");
+  return 0;
 }

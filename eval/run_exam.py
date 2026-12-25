@@ -128,7 +128,9 @@ def run_one_scenario(bevy_dir, bridge_dir, scenario_path, run_dir, args, capture
     if args.student_cmd:
         student_argv = shlex.split(args.student_cmd)
     else:
-        default_bin = bridge_dir / "build" / "student_demo"
+        default_bin = bridge_dir / "build" / "release" / "student_demo"
+        if not default_bin.is_file():
+            default_bin = bridge_dir / "build" / "student_demo"
         student_argv = ["stdbuf", "-oL", "-eL", str(default_bin)]
     student_cwd = args.student_cwd.resolve() if args.student_cwd else bridge_dir
 
