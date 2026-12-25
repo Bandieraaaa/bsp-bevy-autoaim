@@ -23,7 +23,7 @@
 ## 拉取与编译
 
 ```bash
-git clone --recursive <this-repo-url>
+git clone --recursive https://github.com/Bandieraaaa/bsp-bevy-autoaim.git
 cd bsp-bevy-autoaim
 pip install xrobot==1.0.1
 xrobot setup
