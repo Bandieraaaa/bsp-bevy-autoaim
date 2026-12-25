@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import shlex
 import signal
 import struct
 import subprocess
@@ -124,7 +125,12 @@ def run_one_scenario(bevy_dir, bridge_dir, scenario_path, run_dir, args, capture
             pass
 
     bevy_bin = bevy_dir / "target" / args.bevy_profile / "daedalus"
-    bridge_bin = bridge_dir / "build" / "rm_auto_aim_bevy"
+    if args.student_cmd:
+        student_argv = shlex.split(args.student_cmd)
+    else:
+        bridge_bin = bridge_dir / "build" / "rm_auto_aim_bevy"
+        student_argv = ["stdbuf", "-oL", "-eL", str(bridge_bin)]
+    student_cwd = args.student_cwd.resolve() if args.student_cwd else bridge_dir
 
     bevy_env = find_bevy_env(bevy_dir, args.display, args.bevy_profile)
     bevy_env["DAEDALUS_AUTOAIM_ON_START"] = "1"
@@ -134,10 +140,10 @@ def run_one_scenario(bevy_dir, bridge_dir, scenario_path, run_dir, args, capture
     bevy_env["DAEDALUS_EXAM_TAIL_S"] = str(args.tail_s)
     bevy_env["DAEDALUS_TRUTH_TRACE"] = str(truth_path.resolve())
 
-    bridge_env = os.environ.copy()
-    bridge_env["XR_RUN_SUMMARY"] = str(summary_path.resolve())
-    bridge_env["XR_SHOTS_TSV"] = str(shots_path.resolve())
-    bridge_env["XR_EVAL_LOG"] = str(eval_log_path.resolve())
+    student_env = os.environ.copy()
+    student_env["XR_RUN_SUMMARY"] = str(summary_path.resolve())
+    student_env["XR_SHOTS_TSV"] = str(shots_path.resolve())
+    student_env["XR_EVAL_LOG"] = str(eval_log_path.resolve())
 
     bevy_proc = bridge_proc = None
     out_q = queue.Queue()
@@ -147,6 +153,7 @@ def run_one_scenario(bevy_dir, bridge_dir, scenario_path, run_dir, args, capture
     frame_captured = False
     started_at = time.monotonic()
     bridge_started_at = None
+    exam_started_at = None
     scene_loaded = False
     reason = "startup_failed"
 
@@ -197,9 +204,9 @@ def run_one_scenario(bevy_dir, bridge_dir, scenario_path, run_dir, args, capture
 
                 if bridge_proc is None and scene_loaded and SHM_META_PATH.is_file():
                     bridge_proc = subprocess.Popen(
-                        ["stdbuf", "-oL", "-eL", str(bridge_bin)],
-                        cwd=bridge_dir,
-                        env=bridge_env,
+                        student_argv,
+                        cwd=student_cwd,
+                        env=student_env,
                         stdout=subprocess.PIPE,
                         stderr=subprocess.STDOUT,
                         text=True,
@@ -214,7 +221,14 @@ def run_one_scenario(bevy_dir, bridge_dir, scenario_path, run_dir, args, capture
                     reason = "bevy_finished_cleanly" if bevy_proc.returncode == 0 else f"bevy_exited_early:{bevy_proc.returncode}"
                     break
                 if bridge_proc is not None and bridge_proc.poll() is not None:
-                    reason = f"bridge_exited_early:{bridge_proc.returncode}"
+                    try:
+                        bevy_proc.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    if bevy_proc.poll() is not None and bevy_proc.returncode == 0:
+                        reason = "bevy_finished_cleanly"
+                    else:
+                        reason = f"student_exited_early:{bridge_proc.returncode}"
                     break
                 if bridge_proc is None and now - started_at >= args.startup_timeout_sec:
                     reason = "bevy_startup_timeout"
@@ -226,25 +240,30 @@ def run_one_scenario(bevy_dir, bridge_dir, scenario_path, run_dir, args, capture
                     if gt_counts is not None:
                         anti_cheat_checks.append(gt_counts)
 
-                    if capture_path is not None and not frame_captured and summary.get("sim_time_s", 0.0) >= min(3.0, target_dur * 0.4):
+                    if exam_started_at is None:
+                        started_in_log = False
                         try:
-                            hdr = capture_preview_png(capture_path)
-                            print(f"[bevy-exam] captured preview frame -> {capture_path} (stage={hdr.get('stage')} seq={hdr.get('sequence')})", flush=True)
-                            frame_captured = True
-                        except Exception as exc:
-                            print(f"[bevy-exam] preview capture failed: {exc}", flush=True)
-
-                    if summary.get("sim_time_s", 0.0) >= target_dur:
-                        reason = "sim_duration_reached"
-                        terminate_group(bridge_proc)
-                        bridge_proc = None
-                        try:
-                            bevy_proc.wait(timeout=max(5.0, args.tail_s + 4.0))
-                        except subprocess.TimeoutExpired:
+                            started_in_log = "started (duration=" in (run_dir / "10_bevy.log").read_text(encoding="utf-8", errors="replace")
+                        except OSError:
                             pass
-                        break
-                    if summary.get("detected", 0) == 0 and elapsed_wall >= args.startup_timeout_sec:
-                        reason = "pipeline_startup_timeout"
+                        truth_active = truth_path.is_file() and truth_path.stat().st_size > 200
+                        if started_in_log or truth_active:
+                            exam_started_at = now
+
+                    if capture_path is not None and not frame_captured:
+                        sim_elapsed = (
+                            (now - exam_started_at) if exam_started_at is not None else 0.0
+                        )
+                        if max(summary.get("sim_time_s", 0.0), sim_elapsed) >= min(3.0, target_dur * 0.4):
+                            try:
+                                hdr = capture_preview_png(capture_path)
+                                print(f"[bevy-exam] captured preview frame -> {capture_path} (stage={hdr.get('stage')} seq={hdr.get('sequence')})", flush=True)
+                                frame_captured = True
+                            except Exception as exc:
+                                print(f"[bevy-exam] preview capture failed: {exc}", flush=True)
+
+                    if exam_started_at is None and elapsed_wall >= args.startup_timeout_sec:
+                        reason = "student_connect_timeout"
                         break
                     if elapsed_wall >= args.wall_timeout_sec:
                         reason = "wall_timeout_reached"
@@ -267,21 +286,21 @@ def run_one_scenario(bevy_dir, bridge_dir, scenario_path, run_dir, args, capture
         truth_path.is_file()
         and meta_path.is_file()
         and bevy_events_path.is_file()
-        and eval_log_path.is_file()
-        and summary_path.is_file()
     ):
-        raise RuntimeError(f"Scenario {scenario['id']} ended ({reason}) without required logs in {run_dir}")
+        raise RuntimeError(f"Scenario {scenario['id']} ended ({reason}) without required simulator logs in {run_dir}")
 
     score_cmd = [
         sys.executable, str(bridge_dir / "eval" / "score_run.py"),
         "--truth", str(truth_path),
         "--meta", str(meta_path),
         "--bevy-events", str(bevy_events_path),
-        "--events", str(eval_log_path),
-        "--summary", str(summary_path),
         "--scenario", str(scenario_path),
         "--out", str(report_path),
     ]
+    if eval_log_path.is_file() and eval_log_path.stat().st_size > 0:
+        score_cmd += ["--events", str(eval_log_path)]
+    if summary_path.is_file() and summary_path.stat().st_size > 0:
+        score_cmd += ["--summary", str(summary_path)]
     if stats_path.is_file():
         score_cmd += ["--bevy-stats", str(stats_path)]
     if args.baseline_dir:
@@ -299,11 +318,103 @@ def run_one_scenario(bevy_dir, bridge_dir, scenario_path, run_dir, args, capture
     return report
 
 
+def build_exam_summary(reports):
+    count = len(reports)
+    total_shots = sum(int(r["L0"].get("shots", 0)) for r in reports)
+    total_hits = sum(int(r["L0"].get("hits", 0)) for r in reports)
+    total_core_hits = sum(int(r["L0"].get("core_hits", 0)) for r in reports)
+    overall_hit_rate = (total_hits / total_shots) if total_shots > 0 else 0.0
+    mean_hit_rate = (
+        sum(float(r["L0"].get("hit_rate", 0.0)) for r in reports) / count
+        if count > 0
+        else 0.0
+    )
+    total_combat_score = sum(float(r["L0"].get("combat_score", 0.0)) for r in reports)
+    mean_combat_score = (total_combat_score / count) if count > 0 else 0.0
+    all_anti_cheat_pass = bool(reports) and all(bool(r.get("anti_cheat_gt_zero")) for r in reports)
+    all_safety_pass = bool(reports) and all(bool(r["L4"].get("safety_pass")) for r in reports)
+    return {
+        "scenario_count": count,
+        "total_shots": total_shots,
+        "total_hits": total_hits,
+        "total_core_hits": total_core_hits,
+        "overall_hit_rate": overall_hit_rate,
+        "mean_hit_rate": mean_hit_rate,
+        "total_combat_score": total_combat_score,
+        "mean_combat_score": mean_combat_score,
+        "all_anti_cheat_pass": all_anti_cheat_pass,
+        "all_safety_pass": all_safety_pass,
+    }
+
+
+def _fmt_pct(val):
+    return f"{val*100:.1f}%" if val is not None else "-"
+
+
+def _fmt_num(val, digits=2):
+    return f"{val:.{digits}f}" if val is not None else "-"
+
+
+def render_exam_summary_md(reports, overall):
+    lines = [
+        "# Bevy Exam Evaluation Summary",
+        "",
+        "Primary metric: **CombatScore = hits * sqrt(hit_rate)** (rewards both high hit count and high hit rate).",
+        "",
+        "| Scenario | Sim(s) | CombatScore | Hits/Shots | CoreHits | HitRate | Sigma(cm) | Rej(lv/cd) | Recall | DetCov | Prec | NumAcc | CornerRMSE(px) | Cont | TrkCov | 0ms(m) | 200ms(m) | SimLat p95(ms) | E2E p95(ms) | AntiCheat | Safe |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: |",
+    ]
+    for r in reports:
+        l0, l1, l2, l4 = r["L0"], r["L1"], r["L2"], r["L4"]
+        rej_str = f"{l0.get('low_vn_rejected', 0)}/{l0.get('cooldown_rejected', 0)}"
+        l1_ok = l1.get("available", True) and l1.get("frames", 0) > 0
+        l2_ok = l2.get("available", True) and l2.get("frames", 0) > 0
+        lines.append(
+            f"| {r['scenario_id']} | {r['sim_duration_s']:.2f} | {l0['combat_score']:.2f} | "
+            f"{l0['hits']}/{l0['shots']} | {l0.get('core_hits', '-')}/{l0['shots']} | "
+            f"{l0['hit_rate']*100:.1f}% | {_fmt_num(l0.get('spread_sigma_cm'), 2)} | {rej_str} | "
+            f"{_fmt_pct(l1['recall']) if l1_ok else '-'} | "
+            f"{_fmt_pct(l1.get('frame_coverage')) if l1_ok else '-'} | "
+            f"{_fmt_pct(l1['precision']) if l1_ok else '-'} | "
+            f"{_fmt_pct(l1['number_accuracy']) if l1_ok else '-'} | "
+            f"{_fmt_num(l1.get('corner_rmse_px'), 2) if l1_ok else '-'} | "
+            f"{_fmt_pct(l2['track_continuity']) if l2_ok else '-'} | "
+            f"{_fmt_pct(l2.get('frame_coverage')) if l2_ok else '-'} | "
+            f"{_fmt_num(l2['horizons']['0ms']['rmse_m'], 3) if l2_ok else '-'} | "
+            f"{_fmt_num(l2['horizons']['200ms']['rmse_m'], 3) if l2_ok else '-'} | "
+            f"{_fmt_num(l4.get('sim_lat_p95_ms'), 2)} | "
+            f"{_fmt_num(l4.get('e2e_lat_p95_ms'), 2)} | "
+            f"{'PASS' if r.get('anti_cheat_gt_zero') else 'FAIL'} | "
+            f"{'PASS' if l4['safety_pass'] else 'FAIL'} |"
+        )
+    lines.append(
+        f"| **OVERALL** | - | **{overall['total_combat_score']:.2f}** (avg {overall['mean_combat_score']:.2f}) | "
+        f"**{overall['total_hits']}/{overall['total_shots']}** | "
+        f"**{overall['total_core_hits']}/{overall['total_shots']}** | "
+        f"**{overall['overall_hit_rate']*100:.1f}%** (avg {overall['mean_hit_rate']*100:.1f}%) | "
+        f"- | - | - | - | - | - | - | - | - | - | - | - | - | "
+        f"**{'PASS' if overall['all_anti_cheat_pass'] else 'FAIL'}** | "
+        f"**{'PASS' if overall['all_safety_pass'] else 'FAIL'}** |"
+    )
+    lines.extend(
+        [
+            "",
+            f"- Scenarios evaluated: {overall['scenario_count']}",
+            f"- Total CombatScore: {overall['total_combat_score']:.2f} (mean {overall['mean_combat_score']:.2f})",
+            f"- Total Hits/Shots: {overall['total_hits']}/{overall['total_shots']} (overall {overall['overall_hit_rate']*100:.1f}%, mean {overall['mean_hit_rate']*100:.1f}%)",
+            f"- AntiCheat: {'PASS' if overall['all_anti_cheat_pass'] else 'FAIL'} | Safety: {'PASS' if overall['all_safety_pass'] else 'FAIL'}",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bevy-dir", type=Path, default=Path("/home/bandiera/Desktop/autoaim_ws/bevy_robomaster_simulator"))
     parser.add_argument("--bevy-profile", choices=["release", "debug"], default="release")
     parser.add_argument("--bridge-dir", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--student-cmd", type=str, default=None, help="Optional command line for any student auto-aim executable")
+    parser.add_argument("--student-cwd", type=Path, default=None, help="Working directory for --student-cmd (defaults to --bridge-dir)")
     parser.add_argument("--scenarios", nargs="+", default=["s1_public", "s2_public", "s3_public", "s4_public", "s5_public", "s6_public"])
     parser.add_argument("--duration-override-s", type=float, default=0.0)
     parser.add_argument("--tail-s", type=float, default=0.8)
@@ -330,34 +441,14 @@ def main():
             run_one_scenario(bevy_dir, bridge_dir, scenario_path, batch_dir / scenario_path.stem, args, capture_path=cap)
         )
 
+    overall = build_exam_summary(reports)
     summary_json = batch_dir / "exam_summary.json"
-    summary_json.write_text(json.dumps({"scenarios": reports}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-
-    lines = [
-        "# Bevy Exam Evaluation Summary",
-        "",
-        "| Scenario | Sim(s) | Hits/Shots | CoreHits | RK4Check | Rej(lv/cd) | HitRate | CS | Sigma(cm) | Recall | Prec | NumAcc | CornerRMSE(px) | Cont | 0ms(m) | 200ms(m) | E2E p95(ms) | AntiCheat | Safe |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: |",
-    ]
-    for r in reports:
-        l0, l1, l2, l4 = r["L0"], r["L1"], r["L2"], r["L4"]
-        rk = r.get("rk4_crosscheck", {})
-        rk_str = f"{rk.get('hits', '-')}/{rk.get('shots', '-')}" if rk else "-"
-        rej_str = f"{l0.get('low_vn_rejected', 0)}/{l0.get('cooldown_rejected', 0)}"
-        sigma_val = l0.get("spread_sigma_cm")
-        sigma_str = f"{sigma_val:.2f}" if sigma_val is not None else "-"
-        lines.append(
-            f"| {r['scenario_id']} | {r['sim_duration_s']:.2f} | {l0['hits']}/{l0['shots']} | "
-            f"{l0.get('core_hits', '-')}/{l0['shots']} | {rk_str} | {rej_str} | "
-            f"{l0['hit_rate']*100:.1f}% | {l0['combat_score']:.2f} | {sigma_str} | {l1['recall']*100:.1f}% | "
-            f"{l1['precision']*100:.1f}% | {l1['number_accuracy']*100:.1f}% | "
-            f"{(l1['corner_rmse_px'] or 0):.2f} | {l2['track_continuity']*100:.1f}% | "
-            f"{(l2['horizons']['0ms']['rmse_m'] or 0):.3f} | {(l2['horizons']['200ms']['rmse_m'] or 0):.3f} | "
-            f"{(l4['e2e_lat_p95_ms'] or 0):.2f} | {'PASS' if r.get('anti_cheat_gt_zero') else 'FAIL'} | "
-            f"{'PASS' if l4['safety_pass'] else 'FAIL'} |"
-        )
+    summary_json.write_text(
+        json.dumps({"overall": overall, "scenarios": reports}, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
     summary_md = batch_dir / "exam_summary.md"
-    summary_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    summary_md.write_text(render_exam_summary_md(reports, overall), encoding="utf-8")
     print(f"[bevy-exam] summary written to {summary_md}")
     return 0
 

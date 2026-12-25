@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Unit tests for Bevy W_aim geometry, projection, ballistics, and L0-L4 scorer."""
+import json
 import math
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 
 EVAL_DIR = Path(__file__).resolve().parents[1] / "eval"
@@ -24,11 +27,17 @@ from geometry import (  # noqa: E402
 )
 from score_run import (  # noqa: E402
     compute_rm2027_spread_sigma_m,
+    normalize_armor_color,
+    normalize_armor_number,
     score_l0_bevy_authoritative,
     score_l0_l3,
     score_l1,
     score_l2,
     score_l4,
+)
+from run_exam import (  # noqa: E402
+    build_exam_summary,
+    render_exam_summary_md,
 )
 
 
@@ -335,6 +344,279 @@ class BevyExamEvalTest(unittest.TestCase):
         res_ray = judge_shot(trace, meta, 0, 22.0, drag_k=DRAG_K, muzzle_pos=cam_pos, muzzle_dir=muzzle_dir)
         self.assertTrue(res_ray["hit"])
         self.assertTrue(res_ray["core_hit"])
+
+    def test_l1_color_number_formats_and_frame_coverage(self):
+        self.assertEqual(normalize_armor_color("BLUE"), "blue")
+        self.assertEqual(normalize_armor_color(1), "blue")
+        self.assertEqual(normalize_armor_color("red"), "red")
+        self.assertEqual(normalize_armor_color(0), "red")
+        self.assertIsNone(normalize_armor_color(True))
+        self.assertEqual(normalize_armor_number(2), "2")
+        self.assertEqual(normalize_armor_number("2"), "2")
+        self.assertEqual(normalize_armor_number("engineer"), "2")
+        self.assertIsNone(normalize_armor_number(False))
+
+        meta = make_meta()
+        cam_pos = (0.0, 0.0, 0.5)
+        veh_pos = (0.0, 3.0, 0.5)
+        id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        sample = TruthSample(0, cam_pos, id_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0)
+        trace = TruthTrace([sample, TruthSample(1_000_000, cam_pos, id_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0)])
+        front = next(p for p in armor_plates_world(sample, meta) if p["name"] == "front")
+        pts2d = [list(project_world_to_native(c, sample.cam_pos, sample.cam_rot, meta.camera)) for c in front["corners"]]
+
+        det_events = [
+            {"sim_us": 0, "armors": [{"c": "blue", "n": "2", "pts": pts2d}]},
+            {"sim_us": 0, "armors": [{"c": 1, "n": "engineer", "pts": pts2d}]},  # duplicate sim_us
+            {"sim_us": 500_000, "armors": [{"c": "red", "n": 3, "pts": pts2d}]},
+        ]
+        l1 = score_l1(trace, meta, det_events, expected_frames=4)
+        self.assertTrue(l1["available"])
+        self.assertEqual(l1["frames"], 3)
+        self.assertEqual(l1["unique_frames"], 2)
+        self.assertAlmostEqual(l1["frame_coverage"], 0.5, places=6)
+        self.assertAlmostEqual(l1["recall"], 1.0, places=6)
+        self.assertAlmostEqual(l1["effective_recall"], 0.5, places=6)
+        self.assertAlmostEqual(l1["color_accuracy"], 2.0 / 3.0, places=6)
+        self.assertAlmostEqual(l1["number_accuracy"], 2.0 / 3.0, places=6)
+
+    def test_l2_direct_pred_rfu_and_flu_and_coverage(self):
+        meta = make_meta()
+        cam_pos = (0.0, 0.0, 0.5)
+        veh_pos = (0.0, 3.0, 0.5)
+        id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        samples = [
+            TruthSample(t_us, cam_pos, id_rot, veh_pos, id_rot, (0.0, 0.0, 0.0), 0.0)
+            for t_us in (0, 100_000, 200_000, 300_000, 500_000)
+        ]
+        trace = TruthTrace(samples)
+        # Front plate center relative to camera: RFU = (0.0, 2.79, 0.0); FLU = (2.79, 0.0, 0.0).
+        trk_events = [
+            {
+                "sim_us": 0,
+                "trk": True,
+                "frame": "cam_rfu",
+                "pred": {
+                    "0": [0.0, 2.79, 0.0],
+                    "100": [[0.0, 2.79, 0.0], [0.0, 3.21, 0.0]],
+                    "200": [0.0, 2.79, 0.0],
+                },
+            },
+            {
+                "sim_us": 100_000,
+                "trk": True,
+                "frame": "cam_flu",
+                "pred": {
+                    "0": [2.79, 0.0, 0.0],
+                    "100": [2.79, 0.0, 0.0],
+                    "300": [2.79, 0.0, 0.0],
+                },
+            },
+            {"sim_us": 200_000, "trk": False},
+        ]
+        l2 = score_l2(trace, meta, trk_events, expected_frames=10)
+        self.assertTrue(l2["available"])
+        self.assertEqual(l2["eval_mode"], "direct_pred")
+        self.assertEqual(l2["unique_frames"], 3)
+        self.assertEqual(l2["unique_tracking_frames"], 2)
+        self.assertAlmostEqual(l2["frame_coverage"], 0.3, places=6)
+        self.assertAlmostEqual(l2["track_continuity"], 2.0 / 3.0, places=6)
+        self.assertAlmostEqual(l2["effective_continuity"], 0.2, places=6)
+        self.assertAlmostEqual(l2["convergence_time_s"], 0.0, places=6)
+        self.assertEqual(l2["horizons"]["0ms"]["samples"], 2)
+        self.assertLess(l2["horizons"]["0ms"]["rmse_m"], 1e-6)
+        self.assertEqual(l2["horizons"]["100ms"]["samples"], 2)
+        self.assertLess(l2["horizons"]["100ms"]["rmse_m"], 1e-6)
+        self.assertEqual(l2["horizons"]["200ms"]["samples"], 1)
+        self.assertEqual(l2["horizons"]["300ms"]["samples"], 1)
+
+    def test_l4_simulator_side_safety_and_latency(self):
+        l4_bad = score_l4(
+            {"d": [], "k": [], "cmd": []},
+            summary={},
+            bevy_stats={
+                "cmd_count": 42,
+                "nonfinite_cmds": 2,
+                "cmd_lat_p50_ms": 3.5,
+                "cmd_lat_p95_ms": 7.2,
+            },
+        )
+        self.assertFalse(l4_bad["safety_pass"])
+        self.assertEqual(l4_bad["sim_nonfinite_cmds"], 2)
+        self.assertEqual(l4_bad["student_nonfinite_cmds"], 0)
+        self.assertEqual(l4_bad["nonfinite_cmds"], 2)
+        self.assertEqual(l4_bad["sim_cmd_count"], 42)
+        self.assertAlmostEqual(l4_bad["e2e_lat_p50_ms"], 3.5, places=6)
+        self.assertAlmostEqual(l4_bad["e2e_lat_p95_ms"], 7.2, places=6)
+
+        l4_ok = score_l4(
+            {"d": [], "k": [], "cmd": []},
+            summary=None,
+            bevy_stats={"cmd_count": 10, "nonfinite_cmds": 0, "cmd_lat_p50_ms": 2.1, "cmd_lat_p95_ms": 4.8},
+        )
+        self.assertTrue(l4_ok["safety_pass"])
+
+    def test_score_run_cli_without_student_logs(self):
+        meta = make_meta()
+        meta_dict = {
+            "coordinate_frame": "W_aim_right_forward_up",
+            "scenario_id": "s_test",
+            "mode": "static",
+            "camera": {
+                "width": meta.camera["width"],
+                "height": meta.camera["height"],
+                "fx": meta.camera["fx"],
+                "fy": meta.camera["fy"],
+                "cx": meta.camera["cx"],
+                "cy": meta.camera["cy"],
+            },
+            "target_color": meta.target_color,
+            "target_number": meta.target_number,
+            "strike_half_width_m": meta.strike_half_width_m,
+            "strike_half_height_m": meta.strike_half_height_m,
+            "core_half_width_m": meta.core_half_width_m,
+            "core_half_height_m": meta.core_half_height_m,
+            "min_impact_normal_speed_mps": meta.min_impact_normal_speed_mps,
+            "min_detection_interval_s": meta.min_detection_interval_s,
+            "plates_local": [
+                {
+                    "name": name,
+                    "center": list(center),
+                    "normal": list(normal),
+                    "u_axis": list(u_axis),
+                    "v_axis": list(v_axis),
+                    "corners": [list(c) for c in corners],
+                }
+                for name, center, normal, u_axis, v_axis, corners in meta.plates_local
+            ],
+        }
+        ideal_elev, _ = solve_ideal_elevation(22.0, 3.0 - 0.21, 0.0, drag_k=DRAG_K)
+        cam_rot = rot_x(ideal_elev)
+        id_rot = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        muzzle_dir = [0.0, math.cos(ideal_elev), math.sin(ideal_elev)]
+        header = (
+            "sim_us\tcam_x\tcam_y\tcam_z\t"
+            + "\t".join(f"cam_r{i}" for i in range(9))
+            + "\tveh_x\tveh_y\tveh_z\t"
+            + "\t".join(f"veh_r{i}" for i in range(9))
+            + "\tvx\tvy\tvz\tomega_z\n"
+        )
+        def fmt_row(t_us):
+            vals = (
+                [t_us, 0.0, 0.0, 0.5]
+                + list(cam_rot)
+                + [0.0, 3.0, 0.5]
+                + list(id_rot)
+                + [0.0, 0.0, 0.0, 0.0]
+            )
+            return "\t".join(str(v) for v in vals) + "\n"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            truth = td / "truth_trace.tsv"
+            meta_p = td / "truth_trace.tsv.meta.json"
+            bev = td / "truth_trace.tsv.bevy_events.jsonl"
+            stats = td / "truth_trace.tsv.bevy_stats.json"
+            scen = td / "s_test.json"
+            out = td / "eval_report.json"
+
+            truth.write_text(header + fmt_row(0) + fmt_row(1_000_000), encoding="utf-8")
+            meta_p.write_text(json.dumps(meta_dict), encoding="utf-8")
+            bev.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"t": "launch", "shot_id": 1, "fire_us": 0, "v": 22.0, "muzzle_pos": [0.0, 0.0, 0.5], "muzzle_dir": muzzle_dir}),
+                        json.dumps({"t": "impact", "shot_id": 1, "plate": "front", "hit": True, "core_hit": True, "outcome": "accepted", "t_hit_us": 130_000, "u_m": 0.0, "v_m": 0.0, "panel_x_m": 0.0675, "panel_y_m": 0.0625}),
+                    ]
+                ) + "\n",
+                encoding="utf-8",
+            )
+            stats.write_text(
+                json.dumps(
+                    {
+                        "launches": 1,
+                        "accurate_hits": 1,
+                        "low_vn_rejected": 0,
+                        "cooldown_rejected": 0,
+                        "rendered_frames": 250,
+                        "published_frames": 250,
+                        "cmd_count": 100,
+                        "nonfinite_cmds": 0,
+                        "cmd_lat_p50_ms": 2.0,
+                        "cmd_lat_p95_ms": 4.5,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            scen.write_text(json.dumps({"id": "s_test", "mode": "static"}), encoding="utf-8")
+
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(EVAL_DIR / "score_run.py"),
+                    "--truth", str(truth),
+                    "--scenario", str(scen),
+                    "--out", str(out),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, f"stdout={proc.stdout} stderr={proc.stderr}")
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(report["L0"]["hits"], 1)
+            self.assertEqual(report["L0"]["shots"], 1)
+            self.assertFalse(report["L1"]["available"])
+            self.assertFalse(report["L2"]["available"])
+            self.assertTrue(report["L4"]["safety_pass"])
+            self.assertAlmostEqual(report["L4"]["sim_lat_p95_ms"], 4.5, places=6)
+
+    def test_exam_summary_overall_scoring(self):
+        cherry_pick = 10 * math.sqrt(1.0)
+        high_volume = 80 * math.sqrt(0.8)
+        self.assertGreater(high_volume, cherry_pick)
+
+        reports = [
+            {
+                "scenario_id": "s1_public",
+                "sim_duration_s": 6.0,
+                "anti_cheat_gt_zero": True,
+                "L0": {"shots": 10, "hits": 10, "core_hits": 8, "hit_rate": 1.0, "combat_score": cherry_pick, "spread_sigma_cm": 1.2, "low_vn_rejected": 0, "cooldown_rejected": 0},
+                "L1": {"available": False, "frames": 0},
+                "L2": {"available": False, "frames": 0},
+                "L4": {"sim_lat_p95_ms": 4.2, "e2e_lat_p95_ms": 4.2, "safety_pass": True},
+            },
+            {
+                "scenario_id": "s3_public",
+                "sim_duration_s": 6.0,
+                "anti_cheat_gt_zero": True,
+                "L0": {"shots": 100, "hits": 80, "core_hits": 50, "hit_rate": 0.8, "combat_score": high_volume, "spread_sigma_cm": 2.0, "low_vn_rejected": 1, "cooldown_rejected": 0},
+                "L1": {
+                    "available": True, "frames": 100, "recall": 0.9, "frame_coverage": 0.8,
+                    "precision": 0.95, "number_accuracy": 0.98, "corner_rmse_px": 1.5,
+                },
+                "L2": {
+                    "available": True, "frames": 100, "track_continuity": 0.95, "frame_coverage": 0.8,
+                    "horizons": {"0ms": {"rmse_m": 0.03}, "200ms": {"rmse_m": 0.08}},
+                },
+                "L4": {"sim_lat_p95_ms": 5.0, "e2e_lat_p95_ms": 6.5, "safety_pass": True},
+            },
+        ]
+        overall = build_exam_summary(reports)
+        self.assertEqual(overall["scenario_count"], 2)
+        self.assertEqual(overall["total_shots"], 110)
+        self.assertEqual(overall["total_hits"], 90)
+        self.assertEqual(overall["total_core_hits"], 58)
+        self.assertAlmostEqual(overall["total_combat_score"], cherry_pick + high_volume, places=6)
+        self.assertAlmostEqual(overall["mean_combat_score"], 0.5 * (cherry_pick + high_volume), places=6)
+        self.assertTrue(overall["all_anti_cheat_pass"])
+        self.assertTrue(overall["all_safety_pass"])
+
+        md = render_exam_summary_md(reports, overall)
+        self.assertIn("CombatScore", md)
+        self.assertIn("**OVERALL**", md)
+        self.assertIn("s1_public", md)
+        self.assertIn("s3_public", md)
 
 
 if __name__ == "__main__":

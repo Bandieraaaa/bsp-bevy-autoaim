@@ -45,3 +45,10 @@ target_include_directories(talos_ipc_test PUBLIC
     $<TARGET_PROPERTY:xr,INTERFACE_INCLUDE_DIRECTORIES>
     ${CMAKE_CURRENT_SOURCE_DIR}/Modules/BevyBridge
 )
+
+find_package(Threads REQUIRED)
+add_executable(student_demo examples/student_demo.cpp)
+target_include_directories(student_demo PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/Modules/BevyBridge
+)
+target_link_libraries(student_demo PRIVATE Threads::Threads)

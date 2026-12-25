@@ -463,6 +463,18 @@ class TalosShmClient
     return true;
   }
 
+  bool ReadChassisObservation(ChassisObservation& out) const
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (meta_ == nullptr)
+    {
+      out = ChassisObservation{};
+      return false;
+    }
+    out = meta_->chassis_observation;
+    return true;
+  }
+
   bool ReadGroundTruthCounts(uint32_t& target_count, uint32_t& rune_count) const
   {
     std::lock_guard<std::mutex> lock(mutex_);
