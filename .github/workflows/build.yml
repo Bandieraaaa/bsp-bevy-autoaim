@@ -1,0 +1,62 @@
+name: build
+
+on:
+  push:
+    branches: [master, dev]
+    tags: ['v*']
+  pull_request:
+    branches: [master, dev]
+  workflow_dispatch:
+
+env:
+  XR_CONTEXT_REF: ${{ github.ref_type == 'tag' && format('refs/tags/{0}', github.ref_name) || format('refs/heads/{0}', github.head_ref || github.ref_name) }}
+  XR_RELEASE_REF: ${{ github.base_ref && format('refs/heads/{0}', github.base_ref) || (github.ref_type == 'tag' && format('refs/tags/{0}', github.ref_name) || format('refs/heads/{0}', github.ref_name)) }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/xrobot-org/docker-image-linux:main
+      options: --user 0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Init submodules
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE" && git submodule update --init --recursive
+      - name: Check line endings
+        shell: bash
+        run: |
+          set -euo pipefail
+          bad=$(git ls-files --eol | grep 'i/crlf' | grep -v '\.bat$' || true)
+          if [[ -n "$bad" ]]; then
+            echo "::error::CRLF line endings found:"
+            echo "$bad"
+            exit 1
+          fi
+      - name: Install the pinned XRobot tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin=$(python3 -c 'import yaml; print((yaml.safe_load(open("Modules/modules.yaml")) or {}).get("xrobot") or "")')
+          if [[ -z "$pin" ]]; then
+            echo "::error::Pin xrobot in Modules/modules.yaml"
+            exit 1
+          fi
+          if [[ "$pin" =~ ^[0-9a-f]{40}$ ]]; then
+            python3 -m pip install "git+https://github.com/xrobot-org/XRobot.git@$pin"
+          else
+            python3 -m pip install "xrobot==$pin"
+          fi
+      - name: Check config layout
+        run: xrobot format --check
+      - name: Resolve locked Modules and check config
+        run: xrobot setup --frozen --context-ref "$XR_CONTEXT_REF" --release-ref "$XR_RELEASE_REF"
+      - name: Generate entry and build Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          xrobot gen -c User/xrobot.yaml
+          cmake --preset release
+          cmake --build --preset release --target rm_auto_aim_bevy -j2
