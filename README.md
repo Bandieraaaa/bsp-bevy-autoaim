@@ -1,17 +1,16 @@
-# bsp-bevy-autoaim（标准 LibXR / XRobot 自瞄考核工程模板）
+# bsp-bevy-autoaim（标准 XRobot 自瞄工程模板）
 
-本仓库是一个**零私有依赖**的标准 **LibXR / XRobot** Linux 工程模板，通过 `xrobot` 拉取公开模块 [`Bandieraaaa/BevyBridge`](https://github.com/Bandieraaaa/BevyBridge) 对接 `bevy_robomaster_simulator` 仿真器。
+本仓库是一个**零私有依赖**的标准 **XRobot** Linux 工程模板，通过 `xrobot` 拉取公开模块 [`Bandieraaaa/BevyBridge`](https://github.com/Bandieraaaa/BevyBridge) 对接 `bevy_robomaster_simulator` 仿真器。
 
-- 如果你想**不使用 LibXR / XRobot**、直接用 C++ 连接仿真器共享内存，请使用极简仓库 [`BandieraRosa/autoaim-demo`](https://github.com/BandieraRosa/autoaim-demo)。
+- 如果你想**不使用 LibXR**、直接用 C++ 连接仿真器共享内存，请使用极简仓库 [`BandieraRosa/autoaim-demo`](https://github.com/BandieraRosa/autoaim-demo)。
 - 统一的自动评测脚本与 `S1–S6` 考题位于仿真器仓库 `bevy_robomaster_simulator/eval/` 下。
 
 ## 依赖说明
 
 - 唯一子模块：公开仓库 [`xrobot-org/libxr`](https://github.com/xrobot-org/libxr)（固定在 `v2.0.1`，提交 `5161373d`）。
 - 默认模块：公开仓库 [`Bandieraaaa/BevyBridge`](https://github.com/Bandieraaaa/BevyBridge)（通过索引 [`Bandieraaaa/xrobot-modules`](https://github.com/Bandieraaaa/xrobot-modules) 解析，锁定在 `xrobot.lock`）。
-- 命令行工具：`xrobot==1.0.1`（`pip install xrobot==1.0.1` 或 `pipx install xrobot==1.0.1`）。
-- 构建工具：`CMake >= 3.19`、`Ninja`、支持 C++20 的编译器。
-- **不依赖任何 `QDU-Robomaster` 私有仓库，也不强制依赖 OpenCV 或 OpenVINO。**
+- 命令行工具：`xrobot`（`pip install xrobot==1.0.1` 或 `pipx install xrobot==1.0.1`）。
+- 构建工具：`CMake`、`Ninja`、支持 C++20 的编译器。
 
 ## 目录结构
 
@@ -48,15 +47,15 @@ cmake --build --preset release
 
 ## `Bandieraaaa/BevyBridge` 提供的 LibXR 话题（默认位于 `bevy` 域）
 
-| 话题 | 方向（模块视角） | 类型 | 说明 |
-| --- | --- | --- | --- |
-| `bevy/gimbal_quat` | 订阅 | `LibXR::Quaternion<float>` | 云台姿态四元数（x 前、y 左、z 上） |
-| `bevy/gimbal_gyro` | 订阅 | `Eigen::Matrix<float, 3, 1>` | 云台机体角速度（rad/s） |
-| `bevy/gimbal_accl` | 订阅 | `Eigen::Matrix<float, 3, 1>` | 机体坐标系重力加速度（m/s²） |
-| `bevy/imu` | 订阅 | `BevyBridge::ImuData` | 打包的帧序号、纳秒时间戳、姿态、角速度和加速度 |
-| `bevy/camera_frame` | 订阅 | `BevyBridge::CameraFramePtr`（`const CameraFrame*`） | `1440×1080` RGB8 彩色图 + 内参 + 纳秒时间戳（4 槽环形缓冲，保证在对应惯导之后发布） |
-| `bevy/referee` | 订阅 | `BevyBridge::RefereeState` | 弹速、热量、上限、冷却速率、能否开火、发弹数和默认目标信息 |
-| `bevy/gimbal_cmd` | 发布 | `BevyBridge::GimbalCommand` | 云台目标角、目标距离（`-1` 为无目标）、开火请求和可选角速度前馈 |
+| 话题                | 方向（模块视角） | 类型                                                 | 说明                                                             |
+| ------------------- | ---------------- | ---------------------------------------------------- | ---------------------------------------------------------------- |
+| `bevy/gimbal_quat`  | 订阅             | `LibXR::Quaternion<float>`                           | 云台姿态四元数（x 前、y 左、z 上）                               |
+| `bevy/gimbal_gyro`  | 订阅             | `Eigen::Matrix<float, 3, 1>`                         | 云台机体角速度（rad/s）                                          |
+| `bevy/gimbal_accl`  | 订阅             | `Eigen::Matrix<float, 3, 1>`                         | 机体坐标系重力加速度（m/s²）                                     |
+| `bevy/imu`          | 订阅             | `BevyBridge::ImuData`                                | 打包的帧序号、纳秒时间戳、姿态、角速度和加速度                   |
+| `bevy/camera_frame` | 订阅             | `BevyBridge::CameraFramePtr`（`const CameraFrame*`） | `1440×1080` RGB8 彩色图 + 内参 + 纳秒时间戳                      |
+| `bevy/referee`      | 订阅             | `BevyBridge::RefereeState`                           | 弹速、热量、上限、冷却速率、能否开火、发弹数和默认目标信息       |
+| `bevy/gimbal_cmd`   | 发布             | `BevyBridge::GimbalCommand`                          | 云台目标角、目标有效标志（`tracking`）、开火请求和可选角速度前馈 |
 
 > 编译时会通过 `XRobotFreshness.cmake` 校验 `User/xrobot_main.hpp` 是否为最新；修改了 `User/xrobot.yaml` 或 `User/main.cpp` 里的 `XR_REGISTER` 后，请重新运行 `xrobot gen -c User/xrobot.yaml`。
 
