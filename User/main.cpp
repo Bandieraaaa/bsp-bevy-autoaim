@@ -1,4 +1,4 @@
-// Standard XRobot 1.0.1 BSP entry connecting to bevy_robomaster_simulator via Bandieraaaa/BevyBridge.
+// Standard XRobot BSP entry connecting to bevy_robomaster_simulator via Bandieraaaa/BevyBridge.
 // Manage modules with `xrobot module add/remove`, `xrobot setup`, and `xrobot gen`.
 
 #include <cstdio>
